@@ -31,7 +31,7 @@ export interface CurrentSession {
 }
 
 export const getCurrentSession =
-  async (): Promise<
+  async ({ throwOnUpstreamError = false } = {}): Promise<
     CurrentSession | null
   > => {
     const cookieStore =
@@ -60,6 +60,9 @@ export const getCurrentSession =
       );
 
     if (!response.ok) {
+      if (throwOnUpstreamError && response.status >= 500) {
+        throw new Error('Authentication service unavailable');
+      }
       return null;
     }
 

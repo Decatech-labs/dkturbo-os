@@ -38,7 +38,7 @@ const getCookieHeader =
   };
 
 export const getCurrentAccessProfile =
-  async (): Promise<
+  async ({ throwOnUpstreamError = false } = {}): Promise<
     AccessProfileResponse | null
   > => {
     const cookie =
@@ -58,6 +58,9 @@ export const getCurrentAccessProfile =
       );
 
     if (!response.ok) {
+      if (throwOnUpstreamError && response.status >= 500) {
+        throw new Error('Authorization service unavailable');
+      }
       return null;
     }
 

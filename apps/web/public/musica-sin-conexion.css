@@ -1,0 +1,17 @@
+body {
+  margin: 0;
+  background: #fbf3e7;
+  color: #28251f;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 34rem;
+  margin: 12vh auto 0;
+  padding: 1.5rem;
+}
+a {
+  color: #513980;
+  font-weight: 650;
+}

@@ -35,12 +35,17 @@ import {
   nutritionApp,
 } from './nutrition/manifest';
 
+import {
+  musicApp,
+} from './music/manifest';
+
 const registeredApps =
   [
     systemApp,
     familyApp,
     trainingApp,
     nutritionApp,
+    musicApp,
     filesApp,
     photosApp,
     automationsApp,

@@ -1,0 +1,15 @@
+{
+  "id": "/musica",
+  "name": "Música · DKturboOS",
+  "short_name": "Música",
+  "lang": "es",
+  "start_url": "/musica",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf3e7",
+  "theme_color": "#eee7ff",
+  "icons": [
+    { "src": "/music-art/pulso.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/music-art/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

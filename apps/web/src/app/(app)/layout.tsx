@@ -10,6 +10,8 @@ import {
   AccountMenu,
 } from './account-menu';
 
+import { MusicSessionBoundary } from '../../apps/music/session-boundary';
+
 const getInitials = (
   name: string,
 ): string => {
@@ -52,8 +54,10 @@ export default async function AppLayout({
 
   return (
     <div className="app-shell">
+      <MusicSessionBoundary accountId={session.user.id} />
       <div className="app-shell-account">
         <AccountMenu
+          accountId={session.user.id}
           name={
             session.user.name
           }

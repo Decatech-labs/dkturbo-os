@@ -123,6 +123,9 @@ const accessPermissionApp:
     'app.nutrition.access':
       'nutrition',
 
+    'app.music.access':
+      'music',
+
     'app.files.access':
       'files',
 

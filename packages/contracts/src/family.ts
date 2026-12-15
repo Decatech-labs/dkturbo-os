@@ -213,6 +213,7 @@ export const dkturboAppIdSchema =
     'automations',
     'security',
     'nutrition',
+    'music',
   ]);
 
 export type DkturboAppId =
@@ -231,7 +232,8 @@ export const accessPermissionKeys =
 
     'app.training.access',
     'app.nutrition.access',
-    
+    'app.music.access',
+
     'app.files.access',
     'app.photos.access',
     'app.automations.access',

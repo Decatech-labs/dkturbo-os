@@ -15,6 +15,7 @@ import {
   Users,
   Dumbbell,
   Apple,
+  Music2,
 } from 'lucide-react';
 
 import type {
@@ -100,6 +101,15 @@ const apps: AppDefinition[] = [
       'app.nutrition.access',
     icon: Apple,
     tone: 'green',
+    capabilities: [],
+  },
+
+  {
+    id: 'music',
+    name: 'Música',
+    accessPermission: 'app.music.access',
+    icon: Music2,
+    tone: 'purple',
     capabilities: [],
   },
 
