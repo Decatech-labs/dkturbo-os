@@ -10,7 +10,17 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from media import FORMATS, analyze, destination, fold, inspect
+from discovery import Previews, discover, fetch_track, object_id
+from media import (
+    CONVERT,
+    FORMATS,
+    analyze,
+    destination,
+    fold,
+    inspect,
+    number,
+    stage_audio,
+)
 from providers import MAX, Problem, acquire, catalog, copy, require
 
 SCHEMA = """
@@ -22,6 +32,10 @@ create index if not exists inputs on files(original);
 create index if not exists recordings on files(recording);
 create index if not exists prints on files(fingerprint);
 create index if not exists labels on files(label);
+create table if not exists editions(path text primary key, release text, disc integer, track integer);
+create index if not exists release_tracks on editions(release,disc,track);
+create trigger if not exists remove_edition after delete on files
+ begin delete from editions where path=old.path; end;
 create table if not exists sources(
  account text,id text,search text,data text,url text,digest text,artist text,album text,playlist text,
  primary key(account,id));
@@ -35,6 +49,7 @@ create table if not exists jobs(
  output text);
 create unique index if not exists active on jobs(account,object)
  where status in ('queued','running','review','publishing','retry');
+create index if not exists source_object on jobs(object,status);
 create index if not exists pending on jobs(status,priority,created);
 create index if not exists history on jobs(account,created);
 """
@@ -50,11 +65,18 @@ def stamp(path):
     return f'{info.st_mtime_ns}:{info.st_size}'
 
 
+def index_edition(db, path, tags):
+    db.execute('insert or replace into editions values(?,?,?,?)',
+               (str(path), tags.get('musicbrainz_albumid',''), number(tags.get('discnumber','')) or 1,
+                number(tags.get('tracknumber',''))))
+
+
 def remember(db, path, tags, digest, original='', fp=''):
     label = fold(tags.get('artist', '') + ' ' + tags.get('title', ''))
     db.execute('insert or replace into files values(?,?,?,?,?,?,?,?)',
                (str(path), stamp(path), digest, original, tags.get('musicbrainz_trackid', ''),
                 fp, label, tags.get('album', '')))
+    index_edition(db, path, tags)
 
 
 class Queue:
@@ -64,6 +86,7 @@ class Queue:
         self.work = root / 'quarantine' / '.dk'
         self.state = root / 'inbox' / '.dk'
         self.lock = threading.RLock()
+        self.previews = Previews()
         self.indexing = True
         self.manifest_stamp = None
         self.provider_error = False
@@ -86,8 +109,8 @@ class Queue:
                     c in '0123456789abcdef' for c in path.name.split('.')[0]
                 ):
                     continue
-                if path.suffix in ('.part', '.stage', '.jpg') or (
-                    path.suffix in FORMATS and not db.execute(
+                if path.suffix in ('.part', '.stage') or (
+                    path.suffix in {*FORMATS, *CONVERT, '.jpg'} and not db.execute(
                         "select 1 from jobs where id=? and status in ('queued','review','failed')",
                         (path.stem,)).fetchone()
                 ):
@@ -141,14 +164,19 @@ class Queue:
                     path = Path(directory) / name
                     if path.is_symlink() or path.suffix.lower() not in FORMATS or not path.is_file():
                         continue
-                    previous = db.execute('select stamp from files where path=?', (str(path),)).fetchone()
-                    if not previous or previous[0] != stamp(path):
-                        digest = sha(path)
+                    previous = db.execute('''select stamp,release from files left join editions
+                        using(path) where path=?''', (str(path),)).fetchone()
+                    changed = not previous or previous['stamp'] != stamp(path)
+                    if changed or previous['release'] is None:
                         try:
                             tags = inspect(path, None, None)[0]
                         except Exception:
                             tags = {}
-                        remember(db, path, tags, digest)
+                        if changed:
+                            remember(db, path, tags, sha(path))
+                        else:
+                            # Backfill existing tracks once, retaining original hashes and fingerprints.
+                            index_edition(db, path, tags)
                         db.commit()
                     db.execute('insert into seen values(?)', (str(path),))
             with self.lock:
@@ -190,18 +218,22 @@ class Queue:
     def insert(self, db, account, entry, job):
         return db.execute("""insert or ignore into jobs(id,account,source,object,status,size)
             values(?,?,?,?,'queued',?)""",
-            (job, account, json.dumps(entry), entry['sha256'] + ':' + entry.get('tags', {}).get('album', ''),
+            (job, account, json.dumps(entry), object_id(entry),
              entry['size'])).rowcount
 
-    def upload(self, account, name, size, stream):
+    def upload(self, account, name, size, stream, metadata=None):
         suffix = Path(name).suffix.lower()
-        require(suffix in FORMATS and 0 < size <= MAX, 'Formato o tamaño no admitido')
+        require(suffix in {*FORMATS,*CONVERT} and 0 < size <= MAX, 'Formato o tamaño no admitido')
         job = uuid.uuid4().hex
         part = self.work / (job + '.part')
         source = self.work / (job + suffix)
         entry = dict(size=size, suffix=suffix, name=Path(name).name[:160], upload=True)
         with self.lock, self.db() as db:
             self.capacity(db, account, size)
+            if metadata:
+                item = self.previews.resolve(account,metadata)
+                require(item.get('metadata'))
+                entry['tags'] = item['tags']
         try:
             entry['sha256'] = copy(stream, part, entry, lambda _: self.verify(size))
             with self.lock, self.db() as db:
@@ -217,7 +249,18 @@ class Queue:
         action = body['action']
         offset = body.get('offset', 0)
         require(type(offset) is int and 0 <= offset <= 10000000)
+        if action == 'discover':
+            page = discover(body)
+            with self.lock, self.db() as db:
+                return self.previews.save(db,account,page)
         with self.lock, self.db() as db:
+            if action == 'selectionStatus':
+                return self.previews.states(db,account,body.get('keys'))
+            if action == 'importSelection':
+                require(not self.indexing,'Comprobando la biblioteca')
+                entries = self.previews.selection(db,account,body.get('keys'))
+                self.capacity(db,account,sum(e['size'] for e in entries),len(entries))
+                return {'added':sum(self.insert(db,account,e,uuid.uuid4().hex) for e in entries)}
             if action in ('search', 'enqueue', 'albums'):
                 require(not self.provider_error, 'Revisa la configuración del catálogo de fuentes')
                 where, args = self.search(db, account, body)
@@ -313,7 +356,7 @@ class Queue:
         output = json.loads(row['output'])
         path = self.library / output['path']
         if path.resolve() == path and path.is_file() and sha(path) == output['digest']:
-            remember(db,path,json.loads(row['tags']),output['digest'],row['object'].split(':')[0],output['fp'])
+            remember(db,path,json.loads(row['tags']),output['digest'],json.loads(row['source'])['sha256'],output['fp'])
             db.execute("update jobs set status='done',progress=100 where id=?", (row['id'],))
             db.commit()
             self.clean(row['id'])
@@ -355,7 +398,7 @@ class Queue:
         job, account = row['id'], row['account']
         entry = json.loads(row['source'])
         original = self.work / (job + entry['suffix'])
-        stage = self.work / (job + '.stage' + entry['suffix'])
+        stage = self.work / (job + '.stage' + CONVERT.get(entry['suffix'],entry['suffix']))
         part = self.work / (job + '.part')
         cover = self.work / (job + '.jpg')
 
@@ -366,9 +409,17 @@ class Queue:
             self.verify(entry['size'] + 16 * 1024**2)
 
         progress(2)
-        for file in (stage,part,cover):
+        for file in (stage, part):
             file.unlink(missing_ok=True)
-        if not entry.get('upload'):
+        if entry.get('provider'):
+            if not original.exists() or 'sha256' not in entry:
+                digest = fetch_track(entry, part, cover, lambda n: progress(3 + 37*n//entry['size']))
+                entry['sha256'] = digest
+                with self.db() as db:
+                    require(db.execute("update jobs set source=? where id=? and status='running'",
+                                       (json.dumps(entry),job)).rowcount)
+                part.replace(original)
+        elif not entry.get('upload'):
             with self.db() as db:
                 require(not self.provider_error and db.execute(
                     'select 1 from sources where account=? and id=?',
@@ -380,13 +431,17 @@ class Queue:
             part.rename(original)
         require(sha(original) == entry['sha256'], 'Integridad incorrecta')
         if entry.get('cover'):
+            cover.unlink(missing_ok=True)
             acquire(self.root, account, entry['cover'], cover, lambda _: progress(42))
             with cover.open('rb') as stream:
                 require(stream.read(3) == b'\xff\xd8\xff', 'Carátula JPEG no válida')
         progress(45)
-        shutil.copyfile(original, stage)
-        edits = {**entry.get('tags', {}), **json.loads(row['edits'])}
-        tags, fp, quality = analyze(stage, edits, cover if entry.get('cover') else None)
+        stage_audio(original, stage)
+        edits = json.loads(row['edits'])
+        defaults = entry.get('tags', {}) if entry.get('provider') else {}
+        if not defaults:
+            edits = {**entry.get('tags', {}), **edits}
+        tags, fp, quality = analyze(stage, edits, cover if cover.exists() else None, defaults)
         progress(80)
         digest = sha(stage)
         label = fold(tags.get('artist','') + ' ' + tags.get('title',''))
@@ -394,9 +449,12 @@ class Queue:
         with self.lock, self.db() as db:
             require(db.execute("update jobs set tags=?,note=? where id=? and status='running'",
                                (json.dumps(tags), quality, job)).rowcount)
-            hit = db.execute('''select * from files where digest=? or
-                ((original=? or digest=?) and (? or album=?)) limit 1''',
-                (digest, entry['sha256'], entry['sha256'], not edits, tags.get('album',''))).fetchone()
+            hit = db.execute('''select * from files left join editions using(path) where digest=? or
+                ((original=? or digest=?) and (? or (album=? and coalesce(release,'')=?
+                and coalesce(disc,1)=? and coalesce(track,0)=?))) limit 1''',
+                (digest, entry['sha256'], entry['sha256'], not (edits or defaults), tags.get('album',''),
+                 tags.get('musicbrainz_albumid',''),number(tags.get('discnumber','')) or 1,
+                 number(tags.get('tracknumber','')))).fetchone()
             if hit and Path(hit['path']).is_file() and stamp(Path(hit['path'])) == hit['stamp']:
                 db.execute("update jobs set status='duplicate',progress=100,note=? where id=?",
                            ('Archivo ya presente · '+hit['album'],job))
@@ -413,7 +471,7 @@ class Queue:
                 db.execute("update jobs set status='review',note=? where id=?", (note+' · '+quality,job))
                 stage.unlink()
                 return
-            relative = destination(tags, digest, entry['suffix'])
+            relative = destination(tags, digest, stage.suffix)
             path = self.library / relative
             directory = self.library
             for component in relative.parts[:-1]:

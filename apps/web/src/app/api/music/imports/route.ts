@@ -26,6 +26,8 @@ export async function POST(request: Request) {
   )
     return fail(413);
   const name = request.headers.get('x-music-name') ?? '';
+  const metadata = request.headers.get('x-music-metadata') ?? '';
+  if (metadata && !/^[a-f0-9]{32}$/.test(metadata)) return fail(400);
   if (name.length > 1024) return fail(400);
   try {
     await navidromeFor(access.accountId);
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
             'Content-Length': length,
             'X-Account': access.accountId,
             'X-Music-Name': name,
+            'X-Music-Metadata': metadata,
           },
         },
         (res) => {

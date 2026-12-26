@@ -25,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers['Content-Length'])
             if self.path == '/upload':
                 data = self.server.jobs.upload(account, unquote(self.headers['X-Music-Name']),
-                                               size, self.rfile)
+                                               size, self.rfile, self.headers.get('X-Music-Metadata'))
             else:
                 require(self.path == '/jobs' and 0 < size <= 131072)
                 body = json.loads(self.rfile.read(size))

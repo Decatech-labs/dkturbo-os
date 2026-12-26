@@ -1,4 +1,5 @@
 'use client';
+import { SourceBrowser } from './source-browser';
 import { useState, useEffect, useRef } from 'react';
 import { Upload, Search, ArrowUp, X, RotateCw, Check, Plus } from 'lucide-react';
 
@@ -47,12 +48,13 @@ const size = (n: number) =>
   n >= 2 ** 30 ? (n / 2 ** 30).toFixed(1) + ' GiB' : (n / 2 ** 20).toFixed(1) + ' MiB';
 const message = (error: unknown) =>
   error instanceof Error ? error.message : 'Operación no disponible';
-async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
+async function request<T>(body: object, signal?: AbortSignal, metadata?: string): Promise<T> {
   const file = body instanceof File ? body : null;
   const response = await fetch('/api/music/imports', {
     method: 'POST',
     headers: {
       'X-DKturbo-Music': '1',
+      ...(metadata ? { 'X-Music-Metadata': metadata } : {}),
       'Content-Type': file ? 'application/octet-stream' : 'application/json',
       ...(file ? { 'X-Music-Name': encodeURIComponent(file.name) } : {}),
     },
@@ -284,7 +286,7 @@ export function Imports({
       setBusy(false);
     }
   }
-  async function send(files: File[]) {
+  async function send(files: File[], metadata?: string) {
     if (!files.length) return;
     const controller = new AbortController();
     upload.current = controller;
@@ -295,7 +297,7 @@ export function Imports({
       for (const [i, file] of files.entries()) {
         setNotice('Subiendo ' + (i + 1) + ' de ' + files.length + ' · ' + file.name);
         if (file.size > 256 * 2 ** 20) throw new Error(file.name + ' supera 256 MiB');
-        added += (await request<{ added: number }>(file, controller.signal)).added;
+        added += (await request<{ added: number }>(file, controller.signal, metadata)).added;
       }
     } catch (e) {
       setError(controller.signal.aborted ? 'Subida detenida' : message(e));
@@ -338,7 +340,7 @@ export function Imports({
             type="file"
             multiple
             disabled={busy}
-            accept=".mp3,.flac,.m4a,.ogg,.opus"
+            accept=".mp3,.flac,.m4a,.ogg,.opus,.wav,.mp4"
             onChange={(e) => {
               void send(Array.from(e.target.files ?? []));
               e.target.value = '';
@@ -352,20 +354,25 @@ export function Imports({
         )}
         <small>Solo archivos propios o autorizados. Se añaden a la biblioteca compartida.</small>
       </div>
-      <label className="dk-search">
-        <Search size={18} />
-        <input
-          type="search"
-          aria-label="Buscar en fuentes autorizadas"
-          placeholder="Artista, álbum, lista o enlace"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOffset(0);
-            setFilter({});
-          }}
-        />
-      </label>
+      <SourceBrowser
+        initial={initial}
+        activity={JSON.stringify([
+          status?.indexing,
+          status?.total,
+          status?.jobs[0]?.id,
+          status?.jobs[0]?.status,
+          revision,
+        ])}
+        request={request}
+        send={send}
+        disabled={busy || !!status?.indexing}
+        added={(n) => {
+          setError('');
+          setNotice(n ? n + ' en cola' : 'Sin pistas nuevas');
+          setHistory(0);
+          refresh((x) => x + 1);
+        }}
+      />
       {error && (
         <p role="alert" className="music-alert">
           {error}
@@ -373,123 +380,144 @@ export function Imports({
       )}
       {notice && <p role="status">{notice}</p>}
       {status?.indexing && <p>Comprobando archivos de la biblioteca…</p>}
-      {Object.keys(filter).length > 0 && (
-        <div className="music-filters">
-          <button className="music-button" onClick={() => focus({})}>
-            {Object.values(filter).join(' · ')} <X size={14} />
-          </button>
-          <button
-            disabled={busy || status?.indexing}
-            className="music-button"
-            onClick={() => void run({ action: 'enqueue', ...filter })}
-          >
-            Añadir todo lo que falta
-          </button>
-        </div>
-      )}
-      {filter.artist && !filter.album && (
-        <Discography
-          key={filter.artist + revision}
-          artist={filter.artist}
-          revision={status?.total ?? 0}
-          busy={busy || !!status?.indexing}
-          open={(album) => focus({ ...filter, album })}
-          add={(albums) => void run({ action: 'enqueue', artist: filter.artist, albums })}
-        />
-      )}
-      {results?.items.length === 0 && (
-        <p className="dk-empty">
-          {query
-            ? 'Sin coincidencias en las fuentes autorizadas.'
-            : 'No hay fuentes configuradas. Puedes subir archivos de tu dispositivo.'}
-        </p>
-      )}
-      {results && results.items.length > 0 && (
-        <>
+      <details>
+        <summary>Catálogo privado configurado</summary>
+        <label className="dk-search">
+          <Search size={18} />
+          <input
+            type="search"
+            aria-label="Buscar en fuentes autorizadas"
+            placeholder="Artista, álbum, lista o enlace"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOffset(0);
+              setFilter({});
+            }}
+          />
+        </label>
+        {Object.keys(filter).length > 0 && (
           <div className="music-filters">
-            <button
-              className="music-button"
-              onClick={() =>
-                setSelected({
-                  ...selected,
-                  ...Object.fromEntries(
-                    results.items.filter((x) => x.state === 'available').map((x) => [x.id, x.size]),
-                  ),
-                })
-              }
-            >
-              Seleccionar disponibles
+            <button className="music-button" onClick={() => focus({})}>
+              {Object.values(filter).join(' · ')} <X size={14} />
             </button>
-            {ids.length > 0 && (
-              <>
-                <button
-                  className="music-button primary"
-                  disabled={busy || status?.indexing}
-                  onClick={() => void run({ action: 'enqueue', ids })}
-                >
-                  <Plus size={16} /> Añadir {ids.length} ·{' '}
-                  {size(Object.values(selected).reduce((a, b) => a + b, 0))}
-                </button>
-                <button className="music-button" onClick={() => setSelected({})}>
-                  Limpiar
-                </button>
-              </>
-            )}
+            <button
+              disabled={busy || status?.indexing}
+              className="music-button"
+              onClick={() => void run({ action: 'enqueue', ...filter })}
+            >
+              Añadir todo lo que falta
+            </button>
           </div>
-          {results.items.map((item) => (
-            <div className="music-row" key={item.id}>
-              <input
-                aria-label={'Seleccionar ' + item.tags.title}
-                type="checkbox"
-                disabled={item.state !== 'available'}
-                checked={!!selected[item.id]}
-                onChange={() => {
-                  const next = { ...selected };
-                  if (next[item.id]) delete next[item.id];
-                  else next[item.id] = item.size;
-                  setSelected(next);
-                }}
-              />
-              <div className="dk-source">
-                <strong>{item.tags.title}</strong>
-                <div>
-                  <button onClick={() => focus({ artist: item.tags.artist! })}>
-                    {item.tags.artist}
-                  </button>{' '}
-                  ·{' '}
+        )}
+        {filter.artist && !filter.album && (
+          <Discography
+            key={filter.artist + revision}
+            artist={filter.artist}
+            revision={status?.total ?? 0}
+            busy={busy || !!status?.indexing}
+            open={(album) => focus({ ...filter, album })}
+            add={(albums) => void run({ action: 'enqueue', artist: filter.artist, albums })}
+          />
+        )}
+        {results?.items.length === 0 && (
+          <p className="dk-empty">
+            {query
+              ? 'Sin coincidencias en las fuentes autorizadas.'
+              : 'No hay fuentes configuradas. Puedes subir archivos de tu dispositivo.'}
+          </p>
+        )}
+        {results && results.items.length > 0 && (
+          <>
+            <div className="music-filters">
+              <button
+                className="music-button"
+                onClick={() =>
+                  setSelected({
+                    ...selected,
+                    ...Object.fromEntries(
+                      results.items
+                        .filter((x) => x.state === 'available')
+                        .map((x) => [x.id, x.size]),
+                    ),
+                  })
+                }
+              >
+                Seleccionar disponibles
+              </button>
+              {ids.length > 0 && (
+                <>
                   <button
-                    onClick={() =>
-                      focus({
-                        album: item.tags.album!,
-                        albumArtist: item.tags.albumartist || item.tags.artist!,
-                      })
-                    }
+                    className="music-button primary"
+                    disabled={busy || status?.indexing}
+                    onClick={() => void run({ action: 'enqueue', ids })}
                   >
-                    {item.tags.album}
+                    <Plus size={16} /> Añadir {ids.length} ·{' '}
+                    {size(Object.values(selected).reduce((a, b) => a + b, 0))}
                   </button>
-                  {item.playlist && (
-                    <>
-                      {' '}
-                      ·{' '}
-                      <button onClick={() => focus({ playlist: item.playlist })}>
-                        {item.playlist}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-              <small>
-                {item.state === 'metadata'
-                  ? 'Solo ficha'
-                  : item.state === 'present'
-                    ? 'En biblioteca'
-                    : (item.license === 'own' ? 'Propio' : item.license) + ' · ' + size(item.size)}
-              </small>
+                  <button className="music-button" onClick={() => setSelected({})}>
+                    Limpiar
+                  </button>
+                </>
+              )}
             </div>
-          ))}
-          {pages(offset, results.more, 40, setOffset)}
-        </>
-      )}
+            {results.items.map((item) => (
+              <div className="music-row" key={item.id}>
+                <input
+                  aria-label={'Seleccionar ' + item.tags.title}
+                  type="checkbox"
+                  disabled={item.state !== 'available'}
+                  checked={!!selected[item.id]}
+                  onChange={() => {
+                    const next = { ...selected };
+                    if (next[item.id]) delete next[item.id];
+                    else next[item.id] = item.size;
+                    setSelected(next);
+                  }}
+                />
+                <div className="dk-source">
+                  <strong>{item.tags.title}</strong>
+                  <div>
+                    <button onClick={() => focus({ artist: item.tags.artist! })}>
+                      {item.tags.artist}
+                    </button>{' '}
+                    ·{' '}
+                    <button
+                      onClick={() =>
+                        focus({
+                          album: item.tags.album!,
+                          albumArtist: item.tags.albumartist || item.tags.artist!,
+                        })
+                      }
+                    >
+                      {item.tags.album}
+                    </button>
+                    {item.playlist && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <button onClick={() => focus({ playlist: item.playlist })}>
+                          {item.playlist}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <small>
+                  {item.state === 'metadata'
+                    ? 'Solo ficha'
+                    : item.state === 'present'
+                      ? 'En biblioteca'
+                      : (item.license === 'own' ? 'Propio' : item.license) +
+                        ' · ' +
+                        size(item.size)}
+                </small>
+              </div>
+            ))}
+            {pages(offset, results.more, 40, setOffset)}
+          </>
+        )}
+      </details>
       <h3>Actividad</h3>
       {status && (
         <>

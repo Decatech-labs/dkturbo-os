@@ -197,3 +197,120 @@ class ImportTests(unittest.TestCase):
         self.queue.run()
         self.assertIn('Ruta de destino',self.jobs()[-1]['note'])
         self.assertFalse((self.root/'inbox'/'Varios').exists())
+
+    def test_collection_preview_and_license_change(self):
+        import hashlib
+        from unittest.mock import MagicMock
+
+        data = (FIXTURES / 'pulso.mp3').read_bytes()
+        meta = {
+            'identifier': 'mix',
+            'mediatype': 'audio',
+            'creator': 'Grupo',
+            'title': 'Prueba',
+            'licenseurl': 'https://creativecommons.org/publicdomain/zero/1.0/',
+        }
+        file = {
+            'name': '01.mp3',
+            'source': 'original',
+            'size': len(data),
+            'sha1': hashlib.sha1(data).hexdigest(),
+            'title': 'Entrada',
+        }
+        info = {
+            'metadata': meta,
+            'd1': 'ia800001.us.archive.org',
+            'dir': '/7/items/mix',
+            'files': [file, dict(file, name='02.mp3', private='true'), dict(file, name='03.wma')],
+        }
+        req = {'action': 'discover', 'q': 'https://archive.org/playlist/mix'}
+        with patch('discovery.api', return_value=info), patch('discovery.ApprovedConnection') as client:
+            items = self.queue.request('alice', req)['items']
+            self.assertEqual(len(items), 3)
+            self.assertNotIn('host', items[0])
+            self.assertFalse(any('key' in item for item in items[1:]))
+            add = {'action': 'importSelection', 'keys': [items[0]['key']] * 2}
+            with self.assertRaises(Problem):
+                self.queue.request('bob', add)
+            self.assertEqual(self.queue.request('alice', add)['added'], 1)
+            self.assertEqual(self.queue.request('alice', add)['added'], 0)
+            status = {'action': 'selectionStatus', 'keys': [items[0]['key']]}
+            self.assertEqual(self.queue.request('alice', status)[items[0]['key']], 'pending')
+            self.assertEqual(self.queue.request('bob', req)['items'][0]['state'], 'missing')
+            license_url = meta.pop('licenseurl')
+            self.queue.run()
+            self.assertEqual(self.jobs()[0]['status'], 'failed')
+            client.assert_not_called()
+            meta['licenseurl'] = license_url
+            response = MagicMock(status=200)
+            response.getheader.side_effect = lambda name, default=None: default
+            client.return_value.getresponse.return_value.__enter__.return_value = response
+            for body, expected in ((bytes(len(data)), 'failed'), (data, 'done')):
+                response.read.side_effect = io.BytesIO(body).read
+                self.queue.request('alice', {'action': 'retry', 'id': self.jobs()[0]['id']})
+                self.queue.run()
+                self.assertEqual(self.jobs()[0]['status'], expected, self.jobs())
+            self.assertEqual(self.queue.request('bob', req)['items'][0]['state'], 'present')
+
+    def test_untrusted_link_and_provider_host(self):
+        from discovery import link, response
+
+        for url in (
+            'https://archive.org.evil/details/id',
+            'https://x@archive.org/details/id',
+            'https://archive.org/download/id/%2e%2e/f',
+            'http://127.0.0.1/',
+            'https://musicbrainz.org:443/artist/test',
+            'https://youtube.com/playlist?list=x',
+        ):
+            with self.assertRaises(Problem):
+                link(url)
+        with self.assertRaises(Problem), response('ia123.archive.org.evil', '/sample'):
+            self.fail()
+
+    def test_musicbrainz_link_and_lossless_staging(self):
+        import wave
+
+        album = '0ab4adb5-1752-4584-a09f-cc02941dc2ec'
+        recording = '12345678-aaaa-bbbb-cccc-123456789012'
+        release = {
+            'title': 'Disco',
+            'artist-credit': [{'name': 'Grupo'}],
+            'media': [
+                {
+                    'position': 2,
+                    'tracks': [{'title': 'Tema', 'position': 3, 'recording': {'id': recording}}],
+                }
+            ],
+        }
+        req = {'action': 'discover', 'q': 'https://musicbrainz.org/release/' + album}
+        with patch('discovery.api', return_value=release):
+            item = self.queue.request('alice', req)['items'][0]
+            key = item['key']
+            with self.assertRaises(Problem):
+                self.queue.request('alice', {'action': 'importSelection', 'keys': [key]})
+            data = (FIXTURES / 'orbita.m4a').read_bytes()
+            with self.assertRaises(Problem):
+                self.queue.upload('bob', 'export.mp4', len(data), io.BytesIO(data), key)
+            self.queue.upload('alice', 'export.mp4', len(data), io.BytesIO(data), key)
+            self.queue.run()
+            self.assertEqual(self.jobs()[0]['status'], 'done', self.jobs())
+            tags = inspect(next(self.queue.library.rglob('*.m4a')), None, None)[0]
+            self.assertEqual(tags['musicbrainz_trackid'], recording)
+            self.assertEqual(tags['musicbrainz_albumid'], album)
+            with self.queue.db() as db:
+                db.execute('delete from editions')
+            self.queue.refresh()
+            self.assertEqual(self.queue.request('alice', req)['items'][0]['state'], 'present')
+            other = dict(req, q=req['q'].replace(album, '11111111-aaaa-4444-cccc-123456789012'))
+            self.assertEqual(self.queue.request('alice', other)['items'][0]['state'], 'possible')
+        pcm = io.BytesIO()
+        with wave.open(pcm, 'wb') as stream:
+            stream.setparams((1, 2, 44100, 0, 'NONE', 'NONE'))
+            stream.writeframes(bytes(88200))
+        self.queue.upload('alice', 'test.wav', len(pcm.getvalue()), io.BytesIO(pcm.getvalue()))
+        self.queue.run()
+        self.assertEqual(self.jobs()[0]['status'], 'review', self.jobs())
+        self.queue.request('alice', {'action': 'approve', 'id': self.jobs()[0]['id'], 'tags': TAGS})
+        self.queue.run()
+        self.assertTrue(list(self.queue.library.rglob('*.flac')), self.jobs())
