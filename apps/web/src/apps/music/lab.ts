@@ -33,6 +33,7 @@ interface SavedLab {
   events: LabEvent[];
   checks: Record<string, CheckResult>;
   queueTracks?: MusicTrack[];
+  queries?: string[];
 }
 
 type ServerState =
@@ -198,6 +199,23 @@ export class MusicLab {
   canStream = () =>
     this.isAllowed() && this.server === 'Autorizado' && (!this.navidrome || this.upstreamAvailable);
 
+  updateFavorite(id: string, value: boolean) {
+    const track = this.tracks.find((item) => item.id === id);
+    if (track) track.starred = value;
+    this.notify();
+  }
+
+  get recentQueries() {
+    return this.saved.queries ?? [];
+  }
+  rememberQuery(query: string) {
+    this.saved.queries = query
+      ? [query, ...this.recentQueries.filter((q) => q !== query)].slice(0, 8)
+      : [];
+    this.persist();
+    this.notify();
+  }
+
   setCatalog(tracks: readonly MusicTrack[]) {
     this.catalogTracks = tracks;
     this.refreshTracks();
@@ -243,11 +261,15 @@ export class MusicLab {
     if (response.status === 403 || response.status >= 500) void this.checkServer();
     if (!response.ok)
       throw new Error(
-        response.status === 404
-          ? 'Elemento no disponible'
-          : response.status === 422
-            ? 'Navidrome no pudo completar la operación'
-            : 'Navidrome no está disponible o ha rechazado la operación',
+        response.status === 409
+          ? 'La lista ha cambiado. Actualízala para continuar.'
+          : response.status === 413
+            ? 'La selección supera 5000 pistas'
+            : response.status === 404
+              ? 'Elemento no disponible'
+              : response.status === 422
+                ? 'Navidrome no pudo completar la operación'
+                : 'Navidrome no está disponible o ha rechazado la operación',
       );
     return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
   }
@@ -343,10 +365,10 @@ export class MusicLab {
       this.notify,
       (player) => {
         this.saved.player = player;
-        if (this.navidrome)
-          this.saved.queueTracks = this.tracks.filter(
-            ({ id }) => id === player.current || player.queue.includes(id),
-          );
+        if (this.navidrome) {
+          const ids = new Set([...player.queue, player.current]);
+          this.saved.queueTracks = this.tracks.filter(({ id }) => ids.has(id));
+        }
         this.persist();
       },
       this.log,
@@ -635,11 +657,9 @@ export class MusicLab {
 
   async download(ids: readonly string[]) {
     if (!this.canStream() || this.batch) return;
-    const pending = this.tracks.filter(
-      (track) =>
-        ids.includes(track.id) &&
-        !this.records.some(({ id, size, received }) => id === track.id && size === received),
-    );
+    const wanted = new Set(ids);
+    const complete = new Set(this.records.filter((r) => r.size === r.received).map((r) => r.id));
+    const pending = this.tracks.filter((track) => wanted.has(track.id) && !complete.has(track.id));
     if (!pending.length) return;
     const batch = new AbortController();
     this.batch = batch;

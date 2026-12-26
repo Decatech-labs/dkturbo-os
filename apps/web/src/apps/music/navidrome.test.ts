@@ -209,6 +209,58 @@ describe('private Navidrome integration', () => {
     ).toBe(403);
   });
 
+  it('rejects stale reorders, appends unique songs and pages large albums', async () => {
+    const entries = [song, { ...song, id: 'song-b' }];
+    upstream.mockResolvedValueOnce(envelope({ playlist: { entry: entries } }));
+    expect(
+      (await write(change({ action: 'moveEntry', id: 'list', index: 0, to: 1, version: 'old' })))
+        .status,
+    ).toBe(409);
+    upstream.mockResolvedValueOnce(envelope({ playlist: { entry: entries } }));
+    expect(
+      (
+        await write(
+          change({
+            action: 'addSelection',
+            id: 'list',
+            tracks: ['nd:song-a', 'nd:song-c', 'nd:song-c'],
+          }),
+        )
+      ).status,
+    ).toBe(204);
+    expect((upstream.mock.calls.at(-1)![1].body as URLSearchParams).getAll('songIdToAdd')).toEqual([
+      'song-c',
+    ]);
+    const album = {
+      name: 'Largo',
+      song: Array.from({ length: 67 }, (_, i) => ({ ...song, id: 't' + i })),
+    };
+    upstream.mockResolvedValueOnce(envelope({ album })).mockResolvedValueOnce(envelope({ album }));
+    expect(
+      (await (await library(open('/library?view=album&id=a&offset=60'))).json()).tracks,
+    ).toHaveLength(7);
+    expect(
+      (await (await library(open('/library?view=album&id=a&all=1'))).json()).tracks,
+    ).toHaveLength(67);
+  });
+  it('groups matching playlists and folds accents before calling search3', async () => {
+    upstream
+      .mockResolvedValueOnce(envelope({ searchResult3: { song: [song] } }))
+      .mockResolvedValueOnce(
+        envelope({
+          playlists: {
+            playlist: [
+              { id: 'one', name: 'Órbita' },
+              { id: 'two', name: 'Pulso' },
+            ],
+          },
+        }),
+      );
+    const page = await (await library(open('/library?view=search&q=ÓRbiTa'))).json();
+    expect(upstream.mock.calls[0]![0].searchParams.get('query')).toBe('orbita');
+    expect(page.items.map((row: { id: string }) => row.id)).toEqual(['one']);
+  });
+
   it('distinguishes upstream failure from permission revocation', async () => {
     upstream.mockRejectedValueOnce(new TypeError('network'));
     expect(await (await status(open('/status'))).json()).toMatchObject({

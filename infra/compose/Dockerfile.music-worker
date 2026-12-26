@@ -1,0 +1,5 @@
+FROM dkturbo-os:local
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-mutagen ffmpeg ca-certificates util-linux \
+    && rm -rf /var/lib/apt/lists/* \
+    && ffmpeg -hide_banner -muxers | grep -q chromaprint

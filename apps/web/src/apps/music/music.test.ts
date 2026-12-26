@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { POST as submit } from '../../app/api/music/imports/route';
 import { GET as status } from '../../app/api/music/status/route';
 import { GET, HEAD } from '../../app/api/music/tracks/[id]/route';
 import { getCurrentAccessProfile } from '../../lib/access-server';
@@ -29,6 +30,31 @@ describe('private music routes', () => {
       role: 'member',
       permissions: ['app.music.access'],
     });
+  });
+
+  it('requires separate import and listening grants before reading the body', async () => {
+    const send = () =>
+      submit(
+        new Request('http://localhost/api/music/imports', {
+          method: 'POST',
+          headers: { 'X-DKturbo-Music': '1' },
+        }),
+      );
+    expect((await send()).status).toBe(403);
+    vi.mocked(getCurrentAccessProfile).mockResolvedValueOnce({
+      userId: id,
+      role: 'member',
+      permissions: ['music.import'],
+    });
+    expect((await send()).status).toBe(403);
+    vi.mocked(getCurrentAccessProfile).mockResolvedValueOnce({
+      userId: id,
+      role: 'member',
+      permissions: ['music.import', 'app.music.access'],
+    });
+    expect(
+      (await submit(new Request('http://localhost/api/music/imports', { method: 'POST' }))).status,
+    ).toBe(403);
   });
 
   it('requires an authenticated session and the module permission for status and media', async () => {

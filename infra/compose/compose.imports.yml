@@ -1,0 +1,27 @@
+services:
+  worker:
+    image: dkturbo-music-worker:local
+    build:
+      context: ../..
+      dockerfile: infra/compose/Dockerfile.music-worker
+    environment:
+      MUSIC_SOCKET: /run/dk-music/jobs.sock
+      MUSIC_VOLUME_ID: ${MUSIC_VOLUME_ID:?Verifica el volumen de música}
+      MUSIC_UID: ${MUSIC_UID:-1000}
+      MUSIC_GID: ${MUSIC_GID:-987}
+      MUSIC_RESERVE_GIB: ${MUSIC_RESERVE_GIB:-50}
+      MUSIC_SOURCE_HOSTS: ${MUSIC_SOURCE_HOSTS:-}
+    volumes:
+      - music-jobs:/run/dk-music
+      - type: bind
+        source: /srv/media/music
+        target: /media/music
+        bind:
+          create_host_path: false
+  web:
+    environment:
+      MUSIC_SOCKET: /run/dk-music/jobs.sock
+    volumes:
+      - music-jobs:/run/dk-music:ro
+volumes:
+  music-jobs:

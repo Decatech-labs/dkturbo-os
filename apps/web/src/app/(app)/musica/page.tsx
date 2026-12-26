@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { musicPermission } from '../../../apps/music/manifest';
 import { MusicWorkspace } from '../../../apps/music/workspace';
 import { usesNavidrome } from '../../../apps/music/navidrome';
-import { requireAccessPermission } from '../../../lib/access-server';
+import { hasAccessPermission, requireAccessPermission } from '../../../lib/access-server';
 
 export const metadata: Metadata = {
   title: 'Música · DKturboOS',
@@ -21,17 +21,23 @@ export default async function MusicPage() {
   const navidrome = usesNavidrome();
 
   return (
-    <main className="music-page">
+    <main className={navidrome ? 'music-page music-studio' : 'music-page'}>
       <header className="music-header">
         <Link href="/" className="system-back" aria-label="Volver al inicio">
           <ArrowLeft />
         </Link>
         <div>
           <h1>Música</h1>
-          <p>{navidrome ? 'Biblioteca musical' : 'Laboratorio de reproducción PWA'}</p>
+          {!navidrome && <p>Laboratorio de reproducción PWA</p>}
         </div>
       </header>
-      <MusicWorkspace accountId={profile.userId} navidrome={navidrome} />
+      <MusicWorkspace
+        accountId={profile.userId}
+        navidrome={navidrome}
+        importing={
+          Boolean(process.env.MUSIC_SOCKET) && hasAccessPermission(profile, 'music.import')
+        }
+      />
     </main>
   );
 }

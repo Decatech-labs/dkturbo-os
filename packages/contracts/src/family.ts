@@ -233,6 +233,7 @@ export const accessPermissionKeys =
     'app.training.access',
     'app.nutrition.access',
     'app.music.access',
+    'music.import',
 
     'app.files.access',
     'app.photos.access',

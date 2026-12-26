@@ -7,7 +7,7 @@ export const musicPermission = 'app.music.access';
 export const musicApp = defineApp({
   id: createAppId('music'),
   name: 'Música',
-  description: 'Reproducción y descargas de prueba para la PWA.',
+  description: 'Tu biblioteca, listas y música sin conexión.',
   route: '/musica',
   icon: Music2,
   tone: 'lavender',

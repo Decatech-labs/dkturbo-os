@@ -126,6 +126,9 @@ const accessPermissionApp:
     'app.music.access':
       'music',
 
+    'music.import':
+      'music',
+
     'app.files.access':
       'files',
 

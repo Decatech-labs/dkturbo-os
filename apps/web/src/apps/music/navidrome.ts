@@ -10,6 +10,7 @@ type Endpoint =
   | 'getAlbumList2'
   | 'getAlbum'
   | 'getArtist'
+  | 'getLyricsBySongId'
   | 'getGenres'
   | 'getSongsByGenre'
   | 'getStarred2'
@@ -198,7 +199,13 @@ export class Navidrome {
       endpoint === 'stream'
         ? { id, format: compatible ? 'mp3' : 'raw' }
         : endpoint === 'getCoverArt'
-          ? { id, size: 384 }
+          ? {
+              id,
+              size:
+                ({ small: 96, large: 768 } as Record<string, number>)[
+                  new URL(request.url).searchParams.get('size') ?? ''
+                ] ?? 384,
+            }
           : { id, format: 'raw' };
     let upstream = await this.request(endpoint, params, request.signal, 'GET', headers, 12000);
     if (

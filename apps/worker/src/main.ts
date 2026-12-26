@@ -1,3 +1,4 @@
+import { startMusicWorker } from './music.js';
 import {
   fileURLToPath,
 } from 'node:url';
@@ -88,6 +89,7 @@ const controlPlane =
     database,
   });
 
+const stopMusic = await startMusicWorker();
 let stopping = false;
 
 let timer:
@@ -295,6 +297,7 @@ const shutdown = async (
   }
 
   stopping = true;
+  stopMusic?.();
 
   console.info(
     `[worker] Received ${signal}, shutting down`,

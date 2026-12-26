@@ -37,3 +37,6 @@ postgres-data/
 # Temporary
 tmp/
 temp/
+
+__pycache__/
+*.pyc

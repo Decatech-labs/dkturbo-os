@@ -110,7 +110,13 @@ const apps: AppDefinition[] = [
     accessPermission: 'app.music.access',
     icon: Music2,
     tone: 'purple',
-    capabilities: [],
+    capabilities: [
+      {
+        key: 'music.import',
+        label: 'Incorporar música',
+        description: 'Permite publicar archivos en la biblioteca musical compartida.',
+      },
+    ],
   },
 
   {

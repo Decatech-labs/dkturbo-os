@@ -109,6 +109,24 @@ function setup({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('MusicPlayer media controls', () => {
+  it('updates timeline subscribers and restores the edited order after shuffle', () => {
+    const { audio, player } = setup();
+    const tick = vi.fn();
+    const unsub = player.subscribePosition(tick);
+    player.play();
+    audio.currentTime = 2;
+    audio.dispatchEvent(new Event('timeupdate'));
+    expect(player.positionSnapshot()).toBe(2);
+    expect(tick).toHaveBeenCalledOnce();
+    unsub();
+    const queue = ['marea', 'orbita', 'pulso'];
+    player.setQueue(queue);
+    player.toggleShuffle();
+    player.toggleShuffle();
+    expect(player.state.queue).toEqual(queue);
+    player.dispose();
+  });
+
   it('clears interval skips, keeps seeking and makes system Previous select another track', () => {
     const { audio, handlers, log, mediaSession, player } = setup({ unsupported: 'seekforward' });
     expect(mediaSession.setActionHandler).toHaveBeenCalledWith('seekbackward', null);

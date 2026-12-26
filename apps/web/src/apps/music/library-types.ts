@@ -29,6 +29,12 @@ export interface LibraryPage {
   items: LibraryItem[];
   tracks: MusicTrack[];
   more: boolean;
+  recent?: LibraryItem[];
+  count?: number;
+  duration?: number;
+  version?: string;
+  artwork?: string;
+  artist?: string;
 }
 
 export interface ServerQueue {

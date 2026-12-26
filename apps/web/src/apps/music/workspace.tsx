@@ -7,6 +7,8 @@ import {
   ClipboardList,
   Download,
   Headphones,
+  ChevronUp,
+  ArrowUp,
   ListMusic,
   Music2,
   Pause,
@@ -27,6 +29,7 @@ import { openMusicLab, type CheckResult, type MusicLab } from './lab';
 import { NavidromeLibrary, QueueSync } from './library';
 import type { MusicPlayer } from './player';
 import './workspace.css';
+import './studio.css';
 
 const sections = [
   ['Biblioteca', Music2],
@@ -50,8 +53,21 @@ function bytes(value: number | undefined) {
 
 const sourceLabels = { descarga: 'Archivo local', servidor: 'Servidor' } as const;
 
-function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
-  const { phase, position, duration, current, error, shuffle, repeat, source } = player.state;
+function Player({
+  player,
+  lab,
+  expand,
+}: {
+  player: MusicPlayer;
+  lab: MusicLab;
+  expand?: () => void;
+}) {
+  const position = useSyncExternalStore(
+    player.subscribePosition,
+    player.positionSnapshot,
+    player.positionSnapshot,
+  );
+  const { phase, duration, current, error, shuffle, repeat, source } = player.state;
   const track = player.current;
   if (!track) return null;
   const playing = phase === 'reproduciendo' || phase === 'cargando' || phase === 'en espera';
@@ -59,11 +75,11 @@ function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
   const repeatLabel = { off: 'Repetición desactivada', one: 'Repetir pista', all: 'Repetir cola' };
 
   return (
-    <section className="music-player" aria-label="Reproductor">
+    <section className={'music-player' + (expand ? ' dk-mini' : '')} aria-label="Reproductor">
       <div className="music-now">
         {track.artwork ? (
           <Image
-            src={track.artwork}
+            src={track.artwork + (lab.navidrome ? (expand ? '?size=small' : '?size=large') : '')}
             alt=""
             width={192}
             height={192}
@@ -75,14 +91,29 @@ function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
           <Music2 size={54} aria-hidden />
         )}
         <div>
-          <p className="music-overline">
-            <Headphones size={14} /> Reproductor
-          </p>
-          <h2>{track.title}</h2>
+          {!lab.navidrome && (
+            <p className="music-overline">
+              <Headphones size={14} /> Reproductor
+            </p>
+          )}
+          {expand ? (
+            <button className="dk-expand" onClick={expand} aria-label="Ampliar reproductor">
+              {track.title}
+              <ChevronUp size={18} />
+            </button>
+          ) : (
+            <h2>{track.title}</h2>
+          )}
           <p>
             {track.artist} · {track.album}
           </p>
-          <span className="music-tag">
+          {lab.navidrome && !expand && (
+            <small>
+              {track.format}
+              {track.bitrate ? ' · ' + track.bitrate + ' kb/s' : ''} ·{' '}
+            </small>
+          )}
+          <span className={source === 'descarga' ? 'music-tag local' : 'music-tag'}>
             {source
               ? sourceLabels[source]
               : lab.hasDownload(current)
@@ -179,8 +210,33 @@ function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
   );
 }
 
+function windowControls(length: number, start: number, change: (n: number) => void) {
+  return (
+    length > 50 && (
+      <div className="music-filters">
+        <button className="music-button" disabled={!start} onClick={() => change(start - 50)}>
+          Anterior
+        </button>
+        <small>
+          {start + 1}–{Math.min(length, start + 50)} de {length}
+        </small>
+        <button
+          className="music-button"
+          disabled={start + 50 >= length}
+          onClick={() => change(start + 50)}
+        >
+          Siguiente
+        </button>
+      </div>
+    )
+  );
+}
+
 function Queue({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
   const { queue, current } = player.state;
+  const [offset, setOffset] = useState(0);
+  const start = Math.min(offset, Math.max(0, Math.floor((queue.length - 1) / 50) * 50));
+  const byId = new Map(lab.tracks.map((t) => [t.id, t]));
   return (
     <section className="music-panel music-queue">
       <div className="music-panel-header">
@@ -191,11 +247,22 @@ function Queue({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
       </div>
       {queue.length === 0 && <p>Reproduce una pista desde la biblioteca para añadirla.</p>}
       <ol className="music-list">
-        {queue.map((id) => {
-          const track = lab.tracks.find((entry) => entry.id === id);
+        {queue.slice(start, start + 50).map((id, index) => {
+          const i = start + index;
+          const track = byId.get(id);
           if (!track) return null;
           return (
             <li className="music-row" key={id} data-current={id === current}>
+              {lab.navidrome && track.artwork && lab.canStream() && (
+                <Image
+                  className="music-thumbnail"
+                  src={track.artwork + '?size=small'}
+                  alt=""
+                  width={42}
+                  height={42}
+                  unoptimized
+                />
+              )}
               <button
                 type="button"
                 className="music-track-name"
@@ -205,6 +272,20 @@ function Queue({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
               >
                 <Play size={14} /> {track.title}
               </button>
+              {i > 0 && (
+                <button
+                  className="music-icon"
+                  aria-label={'Subir ' + track.title}
+                  onClick={() => {
+                    const next = queue.slice();
+                    next.splice(i, 1);
+                    next.splice(i - 1, 0, id);
+                    player.setQueue(next);
+                  }}
+                >
+                  <ArrowUp size={16} />
+                </button>
+              )}
               <button
                 type="button"
                 className="music-icon"
@@ -217,6 +298,7 @@ function Queue({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
           );
         })}
       </ol>
+      {windowControls(queue.length, start, setOffset)}
       {lab.navidrome ? (
         <QueueSync lab={lab} player={player} />
       ) : (
@@ -358,9 +440,10 @@ function Library({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
 }
 
 function Downloads({ lab }: { lab: MusicLab }) {
-  const visible = lab.tracks.filter(
-    ({ id }) => lab.activeDownload === id || lab.records.some((record) => record.id === id),
-  );
+  const [offset, setOffset] = useState(0);
+  const records = new Map(lab.records.map((record) => [record.id, record]));
+  const visible = lab.tracks.filter(({ id }) => lab.activeDownload === id || records.has(id));
+  const start = Math.min(offset, Math.max(0, Math.floor((visible.length - 1) / 50) * 50));
   return (
     <section className="music-panel">
       <div className="music-panel-header">
@@ -381,13 +464,23 @@ function Downloads({ lab }: { lab: MusicLab }) {
         <p>Descarga pistas desde la biblioteca para reproducirlas sin conexión.</p>
       )}
       <ul className="music-list">
-        {visible.map((track) => {
-          const record = lab.records.find(({ id }) => id === track.id);
+        {visible.slice(start, start + 50).map((track) => {
+          const record = records.get(track.id);
           const downloading = lab.activeDownload === track.id;
           const complete = record && record.received === record.size;
           const percentage = record ? Math.floor((record.received * 100) / record.size) : 0;
           return (
             <li className="music-row" key={track.id}>
+              {lab.navidrome && track.artwork && lab.canStream() && (
+                <Image
+                  className="music-thumbnail"
+                  src={track.artwork + '?size=small'}
+                  alt=""
+                  width={42}
+                  height={42}
+                  unoptimized
+                />
+              )}
               <div className="music-download-info">
                 <strong>{track.title}</strong>
                 <small>
@@ -445,6 +538,7 @@ function Downloads({ lab }: { lab: MusicLab }) {
           );
         })}
       </ul>
+      {windowControls(visible.length, start, setOffset)}
       {lab.records.length > 0 && (
         <button
           type="button"
@@ -695,7 +789,7 @@ function Validation({ lab }: { lab: MusicLab }) {
   );
 }
 
-function Workspace({ lab }: { lab: MusicLab }) {
+function Workspace({ lab, importing }: { lab: MusicLab; importing: boolean }) {
   useSyncExternalStore(lab.subscribe, lab.snapshot, lab.snapshot);
   const [section, setSection] = useState<Section>('Biblioteca');
   if (!lab.ready || !lab.player || !lab.isAllowed()) {
@@ -714,23 +808,51 @@ function Workspace({ lab }: { lab: MusicLab }) {
       </section>
     );
   }
+  if (lab.navidrome) {
+    const player = lab.player;
+    return (
+      <>
+        {(lab.warning || lab.storageError) && (
+          <p className="music-alert" role="status">
+            {lab.warning || lab.storageError}
+          </p>
+        )}
+        <NavidromeLibrary
+          lab={lab}
+          player={player}
+          importing={importing}
+          now={(expand) => <Player player={player} lab={lab} expand={expand} />}
+          expanded={<Player player={player} lab={lab} />}
+          downloads={<Downloads lab={lab} />}
+          queue={<Queue player={player} lab={lab} />}
+          settings={
+            <>
+              <Diagnostics lab={lab} />
+              <details className="music-panel music-check-group">
+                <summary>Validación</summary>
+                <Validation lab={lab} />
+              </details>
+            </>
+          }
+        />
+      </>
+    );
+  }
   return (
     <>
       <Player player={lab.player} lab={lab} />
       <nav className="music-sections" aria-label="Música">
-        {sections
-          .filter(([label]) => !lab.navidrome || label !== 'Validación')
-          .map(([label, Icon]) => (
-            <button
-              type="button"
-              key={label}
-              aria-current={section === label ? 'page' : undefined}
-              onClick={() => setSection(label)}
-            >
-              <Icon size={17} />
-              {lab.navidrome && label === 'Diagnóstico' ? 'Ajustes' : label}
-            </button>
-          ))}
+        {sections.map(([label, Icon]) => (
+          <button
+            type="button"
+            key={label}
+            aria-current={section === label ? 'page' : undefined}
+            onClick={() => setSection(label)}
+          >
+            <Icon size={17} />
+            {label}
+          </button>
+        ))}
       </nav>
       {lab.server === 'No accesible' && (
         <p className="music-alert" role="status">
@@ -752,26 +874,12 @@ function Workspace({ lab }: { lab: MusicLab }) {
       )}
       {section === 'Biblioteca' && (
         <div className="music-library-layout">
-          {lab.navidrome ? (
-            <NavidromeLibrary player={lab.player} lab={lab} />
-          ) : (
-            <Library player={lab.player} lab={lab} />
-          )}
+          <Library player={lab.player} lab={lab} />
           <Queue player={lab.player} lab={lab} />
         </div>
       )}
       {section === 'Descargas' && <Downloads lab={lab} />}
-      {section === 'Diagnóstico' && (
-        <>
-          <Diagnostics lab={lab} />
-          {lab.navidrome && (
-            <details className="music-panel music-check-group">
-              <summary>Validación</summary>
-              <Validation lab={lab} />
-            </details>
-          )}
-        </>
-      )}
+      {section === 'Diagnóstico' && <Diagnostics lab={lab} />}
       {section === 'Validación' && <Validation lab={lab} />}
     </>
   );
@@ -780,7 +888,9 @@ function Workspace({ lab }: { lab: MusicLab }) {
 export function MusicWorkspace({
   accountId,
   navidrome,
+  importing = false,
 }: {
+  importing?: boolean;
   accountId: string;
   navidrome: boolean;
 }) {
@@ -789,7 +899,7 @@ export function MusicWorkspace({
     setLab(openMusicLab(accountId, navidrome));
   }, [accountId, navidrome]);
   return lab?.accountId === accountId ? (
-    <Workspace lab={lab} />
+    <Workspace lab={lab} importing={importing} />
   ) : (
     <p role="status">Abriendo Música…</p>
   );

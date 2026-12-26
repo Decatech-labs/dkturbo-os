@@ -4,7 +4,7 @@ import { musicPermission } from './manifest';
 
 export const privateMusicHeaders = { 'Cache-Control': 'private, no-store, no-transform' };
 
-export async function checkMusicAccess() {
+export async function checkMusicAccess(importing = false) {
   try {
     const [session, profile] = await Promise.all([
       getCurrentSession({ throwOnUpstreamError: true }),
@@ -14,7 +14,8 @@ export async function checkMusicAccess() {
     if (
       !profile ||
       profile.userId !== session.user.id ||
-      !hasAccessPermission(profile, musicPermission)
+      !hasAccessPermission(profile, musicPermission) ||
+      (importing && !hasAccessPermission(profile, 'music.import'))
     ) {
       return { status: 403 } as const;
     }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { MusicTrack } from './catalog';
 import type { LibraryItem, LibraryPage, LibraryView, ServerQueue } from './library-types';
 import { MusicServiceError, type Navidrome, validMusicId } from './navidrome';
@@ -22,6 +23,16 @@ interface CatalogEntries {
   album?: Entry[];
   song?: Entry[];
 }
+function revision(rows: Entry[]) {
+  return createHash('sha256')
+    .update(JSON.stringify(rows.map((row) => row.id)))
+    .digest('hex');
+}
+const normalize = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
 const pageSize = 30;
 const queueSize = 500;
 const cover = (id: unknown) =>
@@ -108,6 +119,21 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
   });
   const signal = request.signal;
 
+  function collection(entry: Omit<Entry, 'album'>, rows: Entry[] = []): LibraryPage {
+    const all = params.get('all') === '1';
+    if (all && rows.length > 5000) throw new MusicServiceError(413);
+    return {
+      title: name(entry),
+      artwork: cover(entry.coverArt),
+      artist: entry.artist ?? '',
+      count: rows.length,
+      duration: rows.reduce((sum, row) => sum + (row.duration ?? 0), 0),
+      version: revision(rows),
+      ...(all
+        ? { items: [], tracks: rows.map(trackFromNavidrome), more: false }
+        : localPage([], rows)),
+    };
+  }
   switch (view) {
     case 'artists':
     case 'songs':
@@ -118,7 +144,7 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
       const { searchResult3: data = {} } = await api.json<{ searchResult3?: CatalogEntries }>(
         'search3',
         {
-          query: view === 'search' ? query : '',
+          query: view === 'search' ? normalize(query) : '',
           artistCount: artists ? pageSize : 0,
           artistOffset: offset,
           albumCount: albums ? pageSize : 0,
@@ -129,13 +155,22 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
         signal,
       );
       const { artist = [], album = [], song = [] } = data;
+      const lists =
+        view === 'search'
+          ? ((
+              await api.json<{ playlists?: { playlist?: Entry[] } }>('getPlaylists', {}, signal)
+            ).playlists?.playlist
+              ?.filter((list) => normalize(name(list)).includes(normalize(query)))
+              .slice(offset, offset + pageSize) ?? [])
+          : [];
       return {
         items: [
+          ...lists.map((entry) => item(entry, 'playlist')),
           ...artist.map((entry) => item(entry, 'artist')),
           ...album.map((entry) => item(entry, 'album')),
         ],
         tracks: song.map(trackFromNavidrome),
-        more: Math.max(artist.length, album.length, song.length) >= pageSize,
+        more: Math.max(lists.length, artist.length, album.length, song.length) >= pageSize,
       };
     }
     case 'home':
@@ -151,7 +186,18 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
         signal,
       );
       const albums = albumList2?.album ?? [];
+      const recent =
+        view === 'home' && offset === 0
+          ? ((
+              await api.json<{ albumList2?: { album?: Entry[] } }>(
+                'getAlbumList2',
+                { type: 'recent', size: 8 },
+                signal,
+              )
+            ).albumList2?.album ?? [])
+          : [];
       return {
+        recent: recent.map((entry) => item(entry, 'album')),
         items: albums.map((entry) => item(entry, 'album')),
         tracks: [],
         more: albums.length >= pageSize,
@@ -216,7 +262,7 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
         { id },
         signal,
       );
-      return { title: name(album), ...localPage([], album.song) };
+      return collection(album, album.song);
     }
     case 'playlist': {
       if (!validMusicId(id)) throw new MusicServiceError(400);
@@ -225,7 +271,7 @@ export async function readLibrary(api: Navidrome, request: Request): Promise<Lib
         { id },
         signal,
       );
-      return { title: name(playlist), ...localPage([], playlist.entry) };
+      return collection(playlist, playlist.entry);
     }
     default:
       throw new MusicServiceError(400);
@@ -255,7 +301,46 @@ export async function mutateLibrary(api: Navidrome, request: Request) {
   const signal = request.signal;
   const title = typeof name === 'string' && name.trim() && name.length <= 120 ? name.trim() : null;
 
+  function songIds() {
+    if (!Array.isArray(tracks) || !tracks.length || tracks.length > 5000)
+      throw new MusicServiceError(400);
+    return tracks.map(remoteSongId);
+  }
   switch (action) {
+    case 'addSelection':
+    case 'moveEntry':
+    case 'deduplicate': {
+      if (!validMusicId(id)) throw new MusicServiceError(400);
+      const { playlist } = await api.json<{ playlist: { entry?: Entry[] } }>(
+        'getPlaylist',
+        { id },
+        signal,
+      );
+      const rows = playlist.entry ?? [];
+      const original = rows.map((row) => row.id);
+      if (action === 'addSelection') {
+        const existing = new Set(original);
+        const additions =
+          body.allowDuplicates === true
+            ? songIds()
+            : [...new Set(songIds())].filter((song) => !existing.has(song));
+        if (!additions.length) return;
+        return api.json('updatePlaylist', { playlistId: id, songIdToAdd: additions }, signal, true);
+      }
+      if (body.version !== revision(rows)) throw new MusicServiceError(409);
+      if (rows.length > 5000) throw new MusicServiceError(413);
+      let ordered = [...new Set(original)];
+      if (action === 'moveEntry') {
+        const to = body.to;
+        if (![index, to].every((n) => Number.isSafeInteger(n) && n >= 0 && n < rows.length))
+          throw new MusicServiceError(400);
+        ordered = original.slice();
+        ordered.splice(to, 0, ordered.splice(index, 1)[0]!);
+      }
+      if (!ordered.length || ordered.some((id) => !validMusicId(id)))
+        throw new MusicServiceError(400);
+      return api.json('createPlaylist', { playlistId: id, songId: ordered }, signal, true);
+    }
     case 'star':
     case 'unstar': {
       if (body.target === 'album' || body.target === 'artist') {
@@ -275,7 +360,12 @@ export async function mutateLibrary(api: Navidrome, request: Request) {
       return api.json('scrobble', { id: remoteSongId(id), time, submission: true }, signal, true);
     case 'createPlaylist':
       if (!title) throw new MusicServiceError(400);
-      return api.json('createPlaylist', { name: title }, signal, true);
+      return api.json(
+        'createPlaylist',
+        { name: title, ...(tracks ? { songId: songIds() } : {}) },
+        signal,
+        true,
+      );
     case 'renamePlaylist':
     case 'appendPlaylist':
     case 'removePlaylistEntry':

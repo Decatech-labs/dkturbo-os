@@ -1,5 +1,6 @@
 import { checkMusicAccess, privateMusicHeaders } from '../../../../apps/music/access';
 import {
+  remoteSongId,
   mutateLibrary,
   readLibrary,
   readServerQueue,
@@ -18,6 +19,23 @@ async function library(request: Request) {
       return new Response(null, { status: 204, headers: privateMusicHeaders });
     }
     const view = new URL(request.url).searchParams.get('view');
+    if (view === 'lyrics') {
+      const id = remoteSongId(new URL(request.url).searchParams.get('id'));
+      const { lyricsList } = await api.json<{
+        lyricsList?: { structuredLyrics?: { line?: { value: string }[] }[] };
+      }>('getLyricsBySongId', { id }, request.signal);
+      const lines = lyricsList?.structuredLyrics?.[0]?.line ?? [];
+      return Response.json(
+        {
+          lyrics: lines
+            .slice(0, 2000)
+            .map((line) => line.value)
+            .join('\n')
+            .slice(0, 64000),
+        },
+        { headers: privateMusicHeaders },
+      );
+    }
     const result =
       view === 'queue'
         ? await readServerQueue(api, request.signal)

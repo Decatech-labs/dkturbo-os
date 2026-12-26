@@ -36,6 +36,7 @@ export class MusicPlayer {
   private reported = false;
   private listenStarted = 0;
   private compatibleTrack = '';
+  private unshuffled: string[] = [];
 
   state: PlayerState;
 
@@ -60,6 +61,13 @@ export class MusicPlayer {
     this.connectMediaSession();
     this.warm();
   }
+
+  // Only the timeline needs every tick. Changes of track, phase or queue still notify the lab.
+  subscribePosition = (notify: () => void) => {
+    this.audio.addEventListener('timeupdate', notify, { signal: this.events.signal });
+    return () => this.audio.removeEventListener('timeupdate', notify);
+  };
+  positionSnapshot = () => this.state.position;
 
   get current() {
     return this.tracks.find(({ id }) => id === this.state.current);
@@ -128,7 +136,7 @@ export class MusicPlayer {
         this.stop();
         return;
       }
-      this.set({ position: this.audio.currentTime });
+      this.state = { ...this.state, position: this.audio.currentTime };
       if (!this.audio.paused && !this.audio.seeking && this.lastHeardAt !== null) {
         this.heard += Math.max(0, this.audio.currentTime - this.lastHeardAt);
         this.lastHeardAt = this.audio.currentTime;
@@ -460,9 +468,11 @@ export class MusicPlayer {
 
   toggleShuffle() {
     const { shuffle, queue, current } = this.state;
-    const ordered = this.tracks.map(({ id }) => id).filter((id) => queue.includes(id));
+    if (!shuffle) this.unshuffled = queue.slice();
+    const ids = new Set(queue);
+    const ordered = this.unshuffled.filter((id) => ids.delete(id));
     this.set({ shuffle: !shuffle });
-    this.setQueue(shuffle ? ordered : shuffleTracks(queue, current));
+    this.setQueue(shuffle ? [...ordered, ...ids] : shuffleTracks(queue, current));
   }
 
   cycleRepeat() {
