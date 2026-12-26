@@ -2,4 +2,6 @@ FROM dkturbo-os:local
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-mutagen ffmpeg ca-certificates util-linux \
     && rm -rf /var/lib/apt/lists/* \
+    && chmod 0755 /app /app/apps /app/apps/worker /app/apps/worker/music \
+    && chmod 0644 /app/apps/worker/music/*.py \
     && ffmpeg -hide_banner -muxers | grep -q chromaprint
