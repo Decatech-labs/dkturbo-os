@@ -70,8 +70,8 @@ async function clearMusicSession(accountId: string) {
     cleanupError = error;
   }
   if ('indexedDB' in window) {
-    const { removeDownloads } = await import('./downloads');
-    await removeDownloads(accountId);
+    const { clearMusicListens, removeDownloads } = await import('./downloads');
+    await Promise.all([removeDownloads(accountId), clearMusicListens(accountId)]);
   }
   if (cleanupError) throw cleanupError;
 }

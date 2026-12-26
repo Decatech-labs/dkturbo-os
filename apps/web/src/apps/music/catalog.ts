@@ -5,6 +5,8 @@ export interface MusicTrack {
   album: string;
   artwork: string;
   url: string;
+  downloadUrl?: string;
+  starred?: boolean;
   type: string;
   format: string;
   duration: number;

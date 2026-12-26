@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 
 import { musicPermission } from '../../../apps/music/manifest';
 import { MusicWorkspace } from '../../../apps/music/workspace';
+import { usesNavidrome } from '../../../apps/music/navidrome';
 import { requireAccessPermission } from '../../../lib/access-server';
 
 export const metadata: Metadata = {
@@ -17,6 +18,7 @@ export const viewport: Viewport = { themeColor: '#eee7ff' };
 
 export default async function MusicPage() {
   const profile = await requireAccessPermission(musicPermission);
+  const navidrome = usesNavidrome();
 
   return (
     <main className="music-page">
@@ -26,10 +28,10 @@ export default async function MusicPage() {
         </Link>
         <div>
           <h1>Música</h1>
-          <p>Laboratorio de reproducción PWA</p>
+          <p>{navidrome ? 'Biblioteca musical' : 'Laboratorio de reproducción PWA'}</p>
         </div>
       </header>
-      <MusicWorkspace accountId={profile.userId} />
+      <MusicWorkspace accountId={profile.userId} navidrome={navidrome} />
     </main>
   );
 }

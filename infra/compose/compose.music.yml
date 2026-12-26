@@ -1,0 +1,20 @@
+services:
+  web:
+    environment:
+      MUSIC_NAVIDROME_URL: ${MUSIC_NAVIDROME_URL:-http://navidrome:4533}
+      MUSIC_NAVIDROME_USERS_FILE: /run/dkturbo/music-users.json
+    volumes:
+      - type: bind
+        source: ${MUSIC_NAVIDROME_USERS_HOST_FILE:?Indica el archivo privado de cuentas musicales}
+        target: /run/dkturbo/music-users.json
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - backend
+      - music_private
+
+networks:
+  music_private:
+    external: true
+    name: dkturbo-music

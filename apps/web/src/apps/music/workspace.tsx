@@ -24,6 +24,7 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react
 
 import { checklist, firstManualResults } from './checklist';
 import { openMusicLab, type CheckResult, type MusicLab } from './lab';
+import { NavidromeLibrary, QueueSync } from './library';
 import type { MusicPlayer } from './player';
 import './workspace.css';
 
@@ -60,15 +61,19 @@ function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
   return (
     <section className="music-player" aria-label="Reproductor">
       <div className="music-now">
-        <Image
-          src={track.artwork}
-          alt=""
-          width={192}
-          height={192}
-          unoptimized
-          priority
-          className="music-cover"
-        />
+        {track.artwork ? (
+          <Image
+            src={track.artwork}
+            alt=""
+            width={192}
+            height={192}
+            unoptimized
+            priority
+            className="music-cover"
+          />
+        ) : (
+          <Music2 size={54} aria-hidden />
+        )}
         <div>
           <p className="music-overline">
             <Headphones size={14} /> Reproductor
@@ -164,6 +169,11 @@ function Player({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
             {error}
           </p>
         )}
+        {player.canTryCompatible && (
+          <button type="button" className="music-button" onClick={() => player.playCompatible()}>
+            Reproducir en MP3
+          </button>
+        )}
       </div>
     </section>
   );
@@ -207,13 +217,17 @@ function Queue({ player, lab }: { player: MusicPlayer; lab: MusicLab }) {
           );
         })}
       </ol>
-      <button
-        type="button"
-        className="music-button"
-        onClick={() => player.setQueue(lab.tracks.map(({ id }) => id))}
-      >
-        Restaurar colección
-      </button>
+      {lab.navidrome ? (
+        <QueueSync lab={lab} player={player} />
+      ) : (
+        <button
+          type="button"
+          className="music-button"
+          onClick={() => player.setQueue(lab.tracks.map(({ id }) => id))}
+        >
+          Restaurar colección
+        </button>
+      )}
     </section>
   );
 }
@@ -392,6 +406,16 @@ function Downloads({ lab }: { lab: MusicLab }) {
                   />
                 )}
               </div>
+              {complete && lab.navidrome && (
+                <button
+                  type="button"
+                  className="music-icon"
+                  aria-label={`Reproducir descarga de ${track.title}`}
+                  onClick={() => lab.player?.play(track.id)}
+                >
+                  <Play size={16} />
+                </button>
+              )}
               {downloading ? (
                 <button type="button" className="music-button" onClick={() => lab.cancelTrack()}>
                   Cancelar
@@ -454,6 +478,9 @@ function Diagnostics({ lab }: { lab: MusicLab }) {
       ? 'En línea según el navegador'
       : 'Sin conexión según el navegador',
     'Servidor privado': lab.server,
+    ...(lab.navidrome
+      ? { Navidrome: lab.upstreamAvailable ? lab.upstreamVersion || 'Disponible' : 'No disponible' }
+      : {}),
     'Última comprobación del servidor': lab.serverProbe,
     'Service Worker': lab.worker,
     'Control de esta página': lab.workerControlsMusic
@@ -691,17 +718,19 @@ function Workspace({ lab }: { lab: MusicLab }) {
     <>
       <Player player={lab.player} lab={lab} />
       <nav className="music-sections" aria-label="Música">
-        {sections.map(([label, Icon]) => (
-          <button
-            type="button"
-            key={label}
-            aria-current={section === label ? 'page' : undefined}
-            onClick={() => setSection(label)}
-          >
-            <Icon size={17} />
-            {label}
-          </button>
-        ))}
+        {sections
+          .filter(([label]) => !lab.navidrome || label !== 'Validación')
+          .map(([label, Icon]) => (
+            <button
+              type="button"
+              key={label}
+              aria-current={section === label ? 'page' : undefined}
+              onClick={() => setSection(label)}
+            >
+              <Icon size={17} />
+              {lab.navidrome && label === 'Diagnóstico' ? 'Ajustes' : label}
+            </button>
+          ))}
       </nav>
       {lab.server === 'No accesible' && (
         <p className="music-alert" role="status">
@@ -723,22 +752,42 @@ function Workspace({ lab }: { lab: MusicLab }) {
       )}
       {section === 'Biblioteca' && (
         <div className="music-library-layout">
-          <Library player={lab.player} lab={lab} />
+          {lab.navidrome ? (
+            <NavidromeLibrary player={lab.player} lab={lab} />
+          ) : (
+            <Library player={lab.player} lab={lab} />
+          )}
           <Queue player={lab.player} lab={lab} />
         </div>
       )}
       {section === 'Descargas' && <Downloads lab={lab} />}
-      {section === 'Diagnóstico' && <Diagnostics lab={lab} />}
+      {section === 'Diagnóstico' && (
+        <>
+          <Diagnostics lab={lab} />
+          {lab.navidrome && (
+            <details className="music-panel music-check-group">
+              <summary>Validación</summary>
+              <Validation lab={lab} />
+            </details>
+          )}
+        </>
+      )}
       {section === 'Validación' && <Validation lab={lab} />}
     </>
   );
 }
 
-export function MusicWorkspace({ accountId }: { accountId: string }) {
+export function MusicWorkspace({
+  accountId,
+  navidrome,
+}: {
+  accountId: string;
+  navidrome: boolean;
+}) {
   const [lab, setLab] = useState<MusicLab>();
   useEffect(() => {
-    setLab(openMusicLab(accountId));
-  }, [accountId]);
+    setLab(openMusicLab(accountId, navidrome));
+  }, [accountId, navidrome]);
   return lab?.accountId === accountId ? (
     <Workspace lab={lab} />
   ) : (

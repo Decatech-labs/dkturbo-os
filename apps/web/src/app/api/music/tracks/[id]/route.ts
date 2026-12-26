@@ -6,6 +6,12 @@ import { Readable } from 'node:stream';
 import { checkMusicAccess, privateMusicHeaders } from '../../../../../apps/music/access';
 import { parseByteRange } from '../../../../../apps/music/byte-range';
 import { fixtures } from '../../../../../apps/music/catalog';
+import {
+  musicServiceFailure,
+  navidromeFor,
+  usesNavidrome,
+} from '../../../../../apps/music/navidrome';
+import { remoteSongId } from '../../../../../apps/music/navidrome-library';
 
 export const runtime = 'nodejs';
 
@@ -17,6 +23,23 @@ async function serve(request: Request, { params }: TrackRoute) {
     return new Response(null, { status: access.status, headers: privateMusicHeaders });
 
   const { id } = await params;
+  if (usesNavidrome()) {
+    try {
+      const remote = remoteSongId(id);
+      const { searchParams } = new URL(request.url);
+      const download = searchParams.get('download') === '1';
+      return await (
+        await navidromeFor(access.accountId)
+      ).media(
+        download ? 'download' : 'stream',
+        remote,
+        request,
+        !download && searchParams.get('compat') === '1',
+      );
+    } catch (error) {
+      return musicServiceFailure(error);
+    }
+  }
   const track = fixtures.find((entry) => entry.id === id);
   if (!track) return new Response(null, { status: 404, headers: privateMusicHeaders });
 

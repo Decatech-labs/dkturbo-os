@@ -1,11 +1,13 @@
-import { fixtureProvider } from './catalog';
+import { fixtureProvider, type MusicTrack } from './catalog';
 import {
+  claimMusicListen,
   describeDownloadError,
   DownloadAccessDenied,
   downloadTrack,
   listDownloads,
   readDownload,
   removeDownloads,
+  storeMusicListen,
   type DownloadRecord,
 } from './downloads';
 import { onMusicSessionClosed, readMusicState, saveMusicState } from './local-session';
@@ -30,6 +32,7 @@ interface SavedLab {
   player: PlayerMemory;
   events: LabEvent[];
   checks: Record<string, CheckResult>;
+  queueTracks?: MusicTrack[];
 }
 
 type ServerState =
@@ -67,7 +70,9 @@ export function detectEnvironment() {
 }
 
 export class MusicLab {
-  readonly tracks = fixtureProvider.tracks;
+  readonly tracks: MusicTrack[];
+  upstreamAvailable = false;
+  upstreamVersion = '';
   readonly environment = detectEnvironment();
 
   player: MusicPlayer | null = null;
@@ -101,11 +106,17 @@ export class MusicLab {
   private storageVersion = 0;
   private version = 0;
   private listeners = new Set<() => void>();
+  private sendingListens = false;
+  private catalogTracks: readonly MusicTrack[] = [];
 
-  constructor(readonly accountId: string) {
+  constructor(
+    readonly accountId: string,
+    readonly navidrome = false,
+  ) {
+    this.tracks = navidrome ? [] : [...fixtureProvider.tracks];
     this.saved = {
       player: {
-        current: this.tracks[0]!.id,
+        current: this.tracks[0]?.id ?? '',
         position: 0,
         queue: this.tracks.map(({ id }) => id),
         shuffle: false,
@@ -184,7 +195,95 @@ export class MusicLab {
 
   isAllowed = () => !this.disposed && Date.now() < this.expiresAt;
 
-  canStream = () => this.isAllowed() && this.server === 'Autorizado';
+  canStream = () =>
+    this.isAllowed() && this.server === 'Autorizado' && (!this.navidrome || this.upstreamAvailable);
+
+  setCatalog(tracks: readonly MusicTrack[]) {
+    this.catalogTracks = tracks;
+    this.refreshTracks();
+    this.player?.warm();
+    this.notify();
+  }
+
+  restoreServerQueue(tracks: MusicTrack[], ids: string[], current: string, position: number) {
+    this.saved.queueTracks = tracks;
+    this.refreshTracks();
+    this.player?.restoreQueue(ids, current, position);
+  }
+
+  private refreshTracks() {
+    if (!this.navidrome) return;
+    const records = this.records.flatMap(({ track }) => (track ? [track] : []));
+    const entries = new Map(
+      [...records, ...(this.saved.queueTracks ?? []), ...this.catalogTracks]
+        .filter(({ id }) => id.startsWith('nd:'))
+        .map((track) => [track.id, track]),
+    );
+    this.tracks.length = 0;
+    for (const track of entries.values()) this.tracks.push(track);
+  }
+
+  async libraryRequest<T>(
+    params?: URLSearchParams,
+    data?: object,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const response = await fetch(`/api/music/library${params ? `?${params}` : ''}`, {
+      cache: 'no-store',
+      ...(signal ? { signal } : {}),
+      ...(data
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-DKturbo-Music': '1' },
+            body: JSON.stringify(data),
+          }
+        : {}),
+    });
+    if (response.status === 401) this.denyAccess(401);
+    if (response.status === 403 || response.status >= 500) void this.checkServer();
+    if (!response.ok)
+      throw new Error(
+        response.status === 404
+          ? 'Elemento no disponible'
+          : response.status === 422
+            ? 'Navidrome no pudo completar la operación'
+            : 'Navidrome no está disponible o ha rechazado la operación',
+      );
+    return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
+  }
+
+  private recordListen = (id: string, time: number) => {
+    if (!this.navidrome || !this.isAllowed() || !id.startsWith('nd:') || !time) return;
+    void storeMusicListen(this.accountId, { id, time }, this.signals.signal)
+      .then(() => this.submitListens())
+      .catch(() => this.log('Error al guardar la escucha'));
+  };
+
+  private async submitListens() {
+    if (!this.navidrome || this.sendingListens) return;
+    this.sendingListens = true;
+    try {
+      while (this.canStream()) {
+        const listen = await claimMusicListen(this.accountId).catch(() => undefined);
+        if (!listen) break;
+        if (!this.canStream()) {
+          if (this.isAllowed())
+            await storeMusicListen(this.accountId, listen, this.signals.signal).catch(
+              () => undefined,
+            );
+          break;
+        }
+        try {
+          await this.libraryRequest(undefined, { action: 'listen', ...listen });
+        } catch {
+          this.log('Escucha sin confirmar');
+          break;
+        }
+      }
+    } finally {
+      this.sendingListens = false;
+    }
+  }
 
   hasDownload = (id: string) =>
     this.records.some((entry) => entry.id === id && entry.size === entry.received);
@@ -220,17 +319,19 @@ export class MusicLab {
   private async unlock() {
     if (this.player || this.disposed) return;
     this.saved = readMusicState(this.accountId, this.saved);
+    await this.refreshDownloads();
+    if (!this.isAllowed()) return;
     const ids = new Set(this.tracks.map(({ id }) => id));
     const memory = this.saved.player;
     const queue = [...new Set(memory.queue.filter((id) => ids.has(id)))];
     this.saved.player = {
       ...memory,
       queue,
-      current: ids.has(memory.current) ? memory.current : this.tracks[0]!.id,
+      current: ids.has(memory.current)
+        ? memory.current
+        : (queue[0] ?? (this.navidrome ? '' : (this.tracks[0]?.id ?? ''))),
       position: Number.isFinite(memory.position) ? Math.max(0, memory.position) : 0,
     };
-    await this.refreshDownloads();
-    if (!this.isAllowed()) return;
     this.player = new MusicPlayer(
       this.tracks,
       this.saved.player,
@@ -242,9 +343,14 @@ export class MusicLab {
       this.notify,
       (player) => {
         this.saved.player = player;
+        if (this.navidrome)
+          this.saved.queueTracks = this.tracks.filter(
+            ({ id }) => id === player.current || player.queue.includes(id),
+          );
         this.persist();
       },
       this.log,
+      this.recordListen,
     );
     this.ready = true;
     const navigation = performance.getEntriesByType('navigation')[0] as
@@ -334,9 +440,10 @@ export class MusicLab {
           this.server = 'No accesible';
           return;
         }
-        const { accountId, expiresAt } = (await response.json()) as {
+        const { accountId, expiresAt, upstream } = (await response.json()) as {
           accountId: string;
           expiresAt: number;
+          upstream?: { available: boolean; version: string };
         };
         if (!current()) return;
         if (
@@ -348,8 +455,12 @@ export class MusicLab {
           this.lock();
         } else {
           this.server = 'Autorizado';
+          this.upstreamAvailable = upstream?.available ?? false;
+          this.upstreamVersion = upstream?.version ?? '';
           this.setExpiry(expiresAt);
           await this.unlock();
+          this.player?.warm();
+          void this.submitListens();
         }
       } else {
         this.server = 'No accesible';
@@ -503,7 +614,8 @@ export class MusicLab {
     try {
       const records = await listDownloads(this.accountId);
       if (version !== this.storageVersion || !this.isAllowed()) return;
-      this.records = records;
+      this.records = this.navidrome ? records.filter(({ id }) => id.startsWith('nd:')) : records;
+      this.refreshTracks();
       this.verifiedDownloads = null;
       this.player?.warm();
     } catch {
@@ -600,12 +712,15 @@ export class MusicLab {
 
 let active: MusicLab | undefined;
 
-export function openMusicLab(accountId: string) {
-  if (active && (active.accountId !== accountId || active.disposed)) {
+export function openMusicLab(accountId: string, navidrome = false) {
+  if (
+    active &&
+    (active.accountId !== accountId || active.navidrome !== navidrome || active.disposed)
+  ) {
     active.dispose();
     active = undefined;
   }
-  active ??= new MusicLab(accountId);
+  active ??= new MusicLab(accountId, navidrome);
   void active.checkServer();
   return active;
 }

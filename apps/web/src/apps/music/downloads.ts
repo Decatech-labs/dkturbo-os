@@ -6,6 +6,12 @@ export interface DownloadRecord {
   received: number;
   etag: string;
   transfer: string;
+  track?: MusicTrack;
+}
+
+export interface MusicListen {
+  id: string;
+  time: number;
 }
 
 const chunkSize = 256 * 1024;
@@ -19,29 +25,23 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function transaction<T>(
-  accountId: string,
+async function withStores<T>(
+  opening: IDBOpenDBRequest,
+  stores: string[],
   mode: IDBTransactionMode,
-  work: (files: IDBObjectStore, chunks: IDBObjectStore) => Promise<T> | T,
+  work: (tx: IDBTransaction) => Promise<T> | T,
 ): Promise<T> {
-  const opening = indexedDB.open(databaseName(accountId), 1);
-  opening.onupgradeneeded = () => {
-    opening.result.createObjectStore('files', { keyPath: 'id' });
-    opening.result.createObjectStore('chunks');
-  };
   const db = await result(opening);
   try {
-    const tx = db.transaction(['files', 'chunks'], mode);
+    const tx = db.transaction(stores, mode);
     const done = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(tx.error ?? new DOMException('Transacción cancelada', 'AbortError'));
     });
     try {
-      const [value] = await Promise.all([
-        work(tx.objectStore('files'), tx.objectStore('chunks')),
-        done,
-      ]);
+      const execute = async () => work(tx);
+      const [value] = await Promise.all([execute(), done]);
       return value;
     } catch (error) {
       try {
@@ -54,6 +54,58 @@ async function transaction<T>(
   } finally {
     db.close();
   }
+}
+
+function transaction<T>(
+  accountId: string,
+  mode: IDBTransactionMode,
+  work: (files: IDBObjectStore, chunks: IDBObjectStore) => Promise<T> | T,
+): Promise<T> {
+  const opening = indexedDB.open(databaseName(accountId), 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore('files', { keyPath: 'id' });
+    opening.result.createObjectStore('chunks');
+  };
+  return withStores(opening, ['files', 'chunks'], mode, (tx) =>
+    work(tx.objectStore('files'), tx.objectStore('chunks')),
+  );
+}
+
+function listenTransaction<T>(
+  accountId: string,
+  work: (listens: IDBObjectStore) => Promise<T> | T,
+): Promise<T> {
+  const opening = indexedDB.open(`dkturbo-music-listens:${accountId}`, 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore('listens');
+  };
+  return withStores(opening, ['listens'], 'readwrite', (tx) => work(tx.objectStore('listens')));
+}
+
+export function storeMusicListen(accountId: string, listen: MusicListen, signal: AbortSignal) {
+  return listenTransaction(accountId, async (listens) => {
+    signal.throwIfAborted();
+    listens.put(listen, [listen.time, listen.id]);
+    if ((await result(listens.count())) > 100) {
+      const earliest = await result(listens.openCursor());
+      earliest?.delete();
+    }
+  });
+}
+
+export function claimMusicListen(accountId: string): Promise<MusicListen | undefined> {
+  return listenTransaction(accountId, async (listens) => {
+    const first = await result(listens.openCursor());
+    if (!first) return;
+    first.delete();
+    return first.value as MusicListen;
+  });
+}
+
+export function clearMusicListens(accountId: string): Promise<void> {
+  return listenTransaction(accountId, (listens) => {
+    listens.clear();
+  });
 }
 
 export function listDownloads(accountId: string): Promise<DownloadRecord[]> {
@@ -111,27 +163,33 @@ export async function downloadTrack(
     onProgress(previous);
     return;
   }
-  const headers = previous?.received
-    ? { Range: `bytes=${previous.received}-`, 'If-Range': previous.etag }
-    : {};
-  const response = await fetch(track.url, { headers, cache: 'no-store', signal });
+  const headers =
+    previous?.received && previous.etag
+      ? { Range: `bytes=${previous.received}-`, 'If-Range': previous.etag }
+      : {};
+  const response = await fetch(track.downloadUrl ?? track.url, {
+    headers,
+    cache: 'no-store',
+    signal,
+  });
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     if (response.status === 401 || response.status === 403)
       throw new DownloadAccessDenied(response.status);
     if (!response.ok || !response.body)
       throw new DownloadError(`Servidor no disponible (HTTP ${response.status})`);
-    const etag = response.headers.get('etag');
+    const tag = response.headers.get('etag');
+    const etag = (tag && !tag.startsWith('W/') ? tag : response.headers.get('last-modified')) ?? '';
     const length = Number(response.headers.get('content-length'));
     const partial = response.status === 206;
     const offset = partial ? (previous?.received ?? 0) : 0;
     const size = offset + length;
     if (
-      !etag ||
       !Number.isSafeInteger(length) ||
       length <= 0 ||
       (partial &&
         (!offset ||
+          !etag ||
           etag !== previous?.etag ||
           response.headers.get('content-range') !== `bytes ${offset}-${size - 1}/${size}` ||
           size !== previous?.size))
@@ -145,6 +203,7 @@ export async function downloadTrack(
       received: offset,
       etag,
       transfer: crypto.randomUUID(),
+      track,
     };
     await transaction(accountId, 'readwrite', async (files, chunks) => {
       signal.throwIfAborted();

@@ -31,6 +31,11 @@ export class MusicPlayer {
   private automatic = false;
   private savedAt = 0;
   private mediaActions: MediaSessionAction[] = [];
+  private heard = 0;
+  private lastHeardAt: number | null = null;
+  private reported = false;
+  private listenStarted = 0;
+  private compatibleTrack = '';
 
   state: PlayerState;
 
@@ -45,6 +50,7 @@ export class MusicPlayer {
     private update: () => void,
     private persist: (state: PlayerMemory) => void,
     private log: (event: string, detail?: Detail, elapsedMs?: number) => void,
+    private reportListen?: (id: string, time: number) => void,
   ) {
     this.state = { ...memory, duration: 0, phase: 'preparado', error: null, source: null };
     this.audio.preload = 'metadata';
@@ -82,6 +88,8 @@ export class MusicPlayer {
         return;
       }
       this.set({ phase: 'reproduciendo', error: null });
+      this.lastHeardAt = this.audio.currentTime;
+      this.listenStarted ||= Date.now();
       this.log(
         this.automatic ? 'Inicio automático' : 'Reproducción',
         this.state.current,
@@ -92,6 +100,7 @@ export class MusicPlayer {
       this.updateMediaState();
     });
     on('pause', () => {
+      this.lastHeardAt = null;
       if (!this.audio.ended && this.audio.paused && this.loadedId && this.state.phase !== 'error') {
         this.set({ phase: 'pausado', position: this.audio.currentTime });
         this.log('Pausa o interrupción del sistema', this.state.current);
@@ -120,13 +129,29 @@ export class MusicPlayer {
         return;
       }
       this.set({ position: this.audio.currentTime });
+      if (!this.audio.paused && !this.audio.seeking && this.lastHeardAt !== null) {
+        this.heard += Math.max(0, this.audio.currentTime - this.lastHeardAt);
+        this.lastHeardAt = this.audio.currentTime;
+        if (
+          !this.reported &&
+          this.state.duration > 0 &&
+          this.heard >= Math.min(240, this.state.duration / 2)
+        ) {
+          this.reported = true;
+          this.reportListen?.(this.state.current, this.listenStarted);
+        }
+      }
       this.updateMediaState();
       if (performance.now() - this.savedAt > 2000) {
         this.savedAt = performance.now();
         this.save();
       }
     });
+    on('seeking', () => {
+      this.lastHeardAt = null;
+    });
     on('seeked', () => {
+      if (!this.audio.paused) this.lastHeardAt = this.audio.currentTime;
       if (this.loadedId) this.log('Cambio de posición', Math.round(this.audio.currentTime));
     });
     for (const event of ['waiting', 'stalled'] as const) {
@@ -279,7 +304,8 @@ export class MusicPlayer {
       );
       return;
     }
-    const source = local ?? track.url;
+    const source =
+      local ?? (this.compatibleTrack === track.id ? `${track.url}?compat=1` : track.url);
     if (
       this.loadedId !== track.id ||
       this.audio.getAttribute('src') !== source ||
@@ -295,13 +321,15 @@ export class MusicPlayer {
             title: track.title,
             artist: track.artist,
             album: track.album,
-            artwork: [
-              {
-                src: new URL(track.artwork, location.origin).href,
-                sizes: '192x192',
-                type: 'image/png',
-              },
-            ],
+            artwork: track.artwork
+              ? [
+                  {
+                    src: new URL(track.artwork, location.origin).href,
+                    sizes: '192x192',
+                    type: 'image/png',
+                  },
+                ]
+              : [],
           });
         } catch {
           /* Optional platform integration. */
@@ -326,6 +354,13 @@ export class MusicPlayer {
     this.startedAt = performance.now();
     this.automatic = automatic;
     const changing = this.state.current !== id;
+    if (changing) this.compatibleTrack = '';
+    if (changing || this.audio.ended || automatic) {
+      this.heard = 0;
+      this.reported = false;
+      this.listenStarted = 0;
+      this.lastHeardAt = null;
+    }
     const position = changing || this.audio.ended ? 0 : this.state.position;
     if (changing && this.loadedId) {
       this.loadedId = null;
@@ -344,11 +379,29 @@ export class MusicPlayer {
     this.save();
     const local = this.assets.get(id) ?? null;
     this.warm();
-    if (local || !this.preparing.has(id)) {
+    if (this.compatibleTrack === id && this.canStream()) {
+      this.start(track, null, operation);
+    } else if (local || !this.preparing.has(id)) {
       this.start(track, local, operation);
     } else {
       void this.prepare(track).then((url) => this.start(track, url, operation));
     }
+  }
+
+  get canTryCompatible() {
+    return (
+      this.state.current.startsWith('nd:') &&
+      this.state.phase === 'error' &&
+      this.canStream() &&
+      this.compatibleTrack !== this.state.current &&
+      (this.audio.error?.code === 3 || this.audio.error?.code === 4)
+    );
+  }
+
+  playCompatible() {
+    if (!this.canTryCompatible) return;
+    this.compatibleTrack = this.state.current;
+    this.play();
   }
 
   pause() {
@@ -362,6 +415,7 @@ export class MusicPlayer {
     if (!this.allowed() || !this.loadedId || !this.state.duration || !Number.isFinite(seconds))
       return;
     const position = Math.min(this.state.duration, Math.max(0, seconds));
+    this.lastHeardAt = null;
     this.audio.currentTime = position;
     this.set({ position });
     this.save();
@@ -389,6 +443,17 @@ export class MusicPlayer {
 
   setQueue(queue: string[]) {
     this.set({ queue });
+    this.save();
+    this.warm();
+  }
+
+  restoreQueue(queue: string[], current: string, position: number) {
+    this.stop();
+    this.heard = 0;
+    this.reported = false;
+    this.listenStarted = 0;
+    this.lastHeardAt = null;
+    this.set({ queue, current, position, duration: 0, error: null });
     this.save();
     this.warm();
   }
