@@ -126,17 +126,18 @@ function Discography({
   busy,
   add,
   open,
+  onError,
 }: {
   artist: string;
   revision: number;
   busy: boolean;
   add: (albums: string[]) => void;
   open: (album: string) => void;
+  onError: (message: string) => void;
 }) {
   const [page, setPage] = useState<{ items: AlbumGroup[]; more: boolean }>();
   const [offset, setOffset] = useState(0);
   const [selection, select] = useState<AlbumGroup[]>([]);
-  const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     void request<{ items: AlbumGroup[]; more: boolean }>(
@@ -146,18 +147,16 @@ function Discography({
       .then((result) => {
         if (!controller.signal.aborted) {
           setPage(result);
-          setError('');
         }
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(message(e));
+        if (!controller.signal.aborted) onError(message(e));
       });
     return () => controller.abort();
-  }, [artist, offset, revision]);
+  }, [artist, offset, revision, onError]);
   return (
     <section>
       <h3>Discografía disponible</h3>
-      {error && <p role="alert">{error}</p>}
       {page?.items.map((group) => (
         <div key={group.album} className="music-row">
           <input
@@ -223,6 +222,8 @@ export function Imports({
   const [history, setHistory] = useState(0);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<Record<string, string>>({});
@@ -234,9 +235,12 @@ export function Imports({
     async function poll() {
       try {
         const data = await request<Status>({ action: 'status', offset: history }, signal);
-        if (!signal.aborted) setStatus(data);
+        if (!signal.aborted) {
+          setStatus(data);
+          setStatusError('');
+        }
       } catch (e) {
-        if (!signal.aborted) setError(message(e));
+        if (!signal.aborted) setStatusError(message(e));
       }
       if (!signal.aborted) timer = window.setTimeout(poll, 3500);
     }
@@ -247,6 +251,7 @@ export function Imports({
     };
   }, [history, revision]);
   useEffect(() => {
+    if (!catalogOpen) return;
     const controller = new AbortController();
     const timer = setTimeout(
       () =>
@@ -266,7 +271,7 @@ export function Imports({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [query, offset, filter, revision, status?.total, status?.indexing]);
+  }, [catalogOpen, query, offset, filter, revision, status?.total, status?.indexing]);
   async function run(body: object) {
     if (busy) return;
     setError('');
@@ -365,6 +370,7 @@ export function Imports({
         ])}
         request={request}
         send={send}
+        onError={setError}
         disabled={busy || !!status?.indexing}
         added={(n) => {
           setError('');
@@ -373,14 +379,14 @@ export function Imports({
           refresh((x) => x + 1);
         }}
       />
-      {error && (
+      {(error || statusError) && (
         <p role="alert" className="music-alert">
-          {error}
+          {error || statusError}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
       {status?.indexing && <p>Comprobando archivos de la biblioteca…</p>}
-      <details>
+      <details onToggle={(event) => setCatalogOpen(event.currentTarget.open)}>
         <summary>Catálogo privado configurado</summary>
         <label className="dk-search">
           <Search size={18} />
@@ -410,10 +416,11 @@ export function Imports({
             </button>
           </div>
         )}
-        {filter.artist && !filter.album && (
+        {catalogOpen && filter.artist && !filter.album && (
           <Discography
             key={filter.artist + revision}
             artist={filter.artist}
+            onError={setError}
             revision={status?.total ?? 0}
             busy={busy || !!status?.indexing}
             open={(album) => focus({ ...filter, album })}

@@ -31,12 +31,14 @@ export function SourceBrowser({
   send,
   added,
   activity,
+  onError,
   disabled,
 }: {
   initial: string;
   request: <T>(body: object, signal?: AbortSignal) => Promise<T>;
   send: (files: File[], key: string) => Promise<void>;
   activity: string;
+  onError: (message: string) => void;
   added: (count: number) => void;
   disabled: boolean;
 }) {
@@ -47,7 +49,6 @@ export function SourceBrowser({
   const back = useRef<Query[]>([]);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState(new Set<string>());
-  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -56,7 +57,7 @@ export function SourceBrowser({
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    setError('');
+    onError('');
     setLoading(true);
     try {
       const page = await request<Page>({ action: 'discover', ...next }, controller.signal);
@@ -69,7 +70,7 @@ export function SourceBrowser({
       setOffset(0);
       setSelected(new Set());
     } catch (e) {
-      if (!controller.signal.aborted) setError((e as Error).message);
+      if (!controller.signal.aborted) onError((e as Error).message);
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -102,10 +103,10 @@ export function SourceBrowser({
       })
       .catch(() => {
         if (!controller.signal.aborted)
-          setError('Actualiza la vista para comprobar la disponibilidad.');
+          onError('Actualiza la vista para comprobar la disponibilidad.');
       });
     return () => controller.abort();
-  }, [activity, visibleKeys, request]);
+  }, [activity, visibleKeys, request, onError]);
   const available = (results?.items ?? []).filter(
     (row): row is Track =>
       'tags' in row &&
@@ -120,7 +121,7 @@ export function SourceBrowser({
   const batch = picked.length ? picked : available;
   async function enqueue(rows: Track[]) {
     setPosting(true);
-    setError('');
+    onError('');
     try {
       const keys = rows.map((t) => t.key!);
       const data = await request<{ added: number }>({ action: 'importSelection', keys });
@@ -139,7 +140,7 @@ export function SourceBrowser({
       setSelected(new Set());
       added(data.added);
     } catch (e) {
-      setError((e as Error).message);
+      onError((e as Error).message);
     } finally {
       setPosting(false);
     }
@@ -195,11 +196,6 @@ export function SourceBrowser({
           Internet Archive y Commons para archivos abiertos. MusicBrainz para discografías y
           etiquetas. YouTube para vincular tu exportación.
         </small>
-      )}
-      {error && (
-        <p role="alert" className="music-alert">
-          {error}
-        </p>
       )}
       {results && route && (
         <>
