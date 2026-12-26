@@ -39,6 +39,9 @@ import {
   musicApp,
 } from './music/manifest';
 
+import { mapsApp } from './maps/manifest';
+import { radioApp } from './radio/manifest';
+
 const registeredApps =
   [
     systemApp,
@@ -46,6 +49,8 @@ const registeredApps =
     trainingApp,
     nutritionApp,
     musicApp,
+    radioApp,
+    mapsApp,
     filesApp,
     photosApp,
     automationsApp,

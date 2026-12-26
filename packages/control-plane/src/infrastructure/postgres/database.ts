@@ -1,4 +1,6 @@
-import type { ColumnType } from 'kysely';
+import type { GeoPlaceInput } from '@dkturbo/contracts';
+import type { RadioPreferences, RadioRecordInput, RadioRecordKind } from '@dkturbo/contracts';
+import type { ColumnType, Generated } from 'kysely';
 import { Kysely, PostgresDialect } from 'kysely';
 import { Pool } from 'pg';
 
@@ -10,6 +12,10 @@ export interface InfraNodeTable {
 }
 
 export interface Database {
+  'geo.places': GeoPlaceTable;
+  'radio.reference_profiles': RadioReferenceProfileTable;
+  'radio.records': RadioRecordTable;
+  'radio.preferences': RadioPreferenceTable;
   'infra.nodes': InfraNodeTable;
   'infra.node_observed_state': InfraNodeObservedStateTable;
   'infra.node_capabilities': InfraNodeCapabilityTable;
@@ -182,4 +188,36 @@ export interface AuthorizationUserActionPermissionTable {
       Date,
       never
     >;
+}
+export interface RadioRecordTable {
+  owner_id: string;
+  id: string;
+  kind: RadioRecordKind;
+  payload: RadioRecordInput;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+  capture_expires_at: Date | null;
+  import_key: Generated<string | null>;
+}
+
+export interface RadioPreferenceTable {
+  owner_id: string;
+  payload: RadioPreferences;
+}
+
+export interface GeoPlaceTable {
+  owner_id: string;
+  id: string;
+  payload: GeoPlaceInput;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+  radio_visible: boolean;
+  import_key: string | null;
+}
+
+export interface RadioReferenceProfileTable {
+  owner_id: string;
+  device_id: string | null;
+  call_sign: string | null;
+  settings: unknown;
 }

@@ -16,6 +16,8 @@ import {
   Dumbbell,
   Apple,
   Music2,
+  Radio,
+  Map,
 } from 'lucide-react';
 
 import type {
@@ -119,6 +121,19 @@ const apps: AppDefinition[] = [
     ],
   },
 
+  {
+    id: 'radio',
+    name: 'Radio',
+    accessPermission: 'app.radio.access',
+    icon: Radio,
+    tone: 'green',
+    capabilities: [],
+  },
+
+  {
+    id: 'maps', name: 'Mapas', accessPermission: 'app.maps.access', icon: Map,
+    tone: 'blue', capabilities: [],
+  },
   {
     id: 'files',
     name: 'Archivos',

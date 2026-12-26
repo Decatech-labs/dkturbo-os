@@ -97,6 +97,10 @@ import {
   createActionKey,
 } from '../../core/actions/domain/action-key.js';
 
+import { registerMapsRoutes } from '../../modules/maps/maps-routes.js';
+import { RadioEngine } from '../../modules/radio/radio-engine.js';
+import { registerRadioRoutes } from '../../modules/radio/radio-routes.js';
+
 const accessPermissionApp:
   Record<
     AccessPermissionKey,
@@ -128,6 +132,12 @@ const accessPermissionApp:
 
     'music.import':
       'music',
+
+    'app.radio.access':
+      'radio',
+
+    'app.maps.access':
+      'maps',
 
     'app.files.access':
       'files',
@@ -224,6 +234,8 @@ export interface CreateHttpServerOptions {
 
   registerRoutes?:
     RegisterHttpRoutes;
+
+  radioEngine?: RadioEngine;
 }
 
 export interface HttpAuth {
@@ -298,6 +310,7 @@ export const createHttpServer = ({
   auth,
   familyAuthProvisioner,
   registerRoutes,
+  radioEngine = new RadioEngine(),
 }: CreateHttpServerOptions): FastifyInstance => {
   const app = Fastify({
     logger: true,
@@ -3155,6 +3168,9 @@ export const createHttpServer = ({
         .send();
     },
   );
+
+  registerRadioRoutes(app, database, requireAccessPermission, radioEngine, requireOwnerActor);
+  registerMapsRoutes(app, database, requireAccessPermission);
 
   if (registerRoutes) {
     void registerRoutes({

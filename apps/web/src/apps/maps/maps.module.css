@@ -1,0 +1,349 @@
+.page {
+  --map-border: color-mix(in srgb, var(--dk-text) 17%, transparent);
+  --map-paper: var(--dk-background);
+  --map-ink: var(--dk-text);
+  --map-accent: #1c6b5b;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 480px;
+  color: var(--map-ink);
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px clamp(8px, 2vw, 28px);
+  padding-right: clamp(51px, 7vw, 100px);
+  background: var(--dk-background);
+  border-bottom: 1px solid var(--map-border);
+}
+.top h1 {
+  margin: 0;
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  letter-spacing: -0.04em;
+}
+.search {
+  display: flex;
+  flex: 1 1 270px;
+  gap: 4px;
+  max-width: 540px;
+  min-width: 0;
+}
+.page button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-height: 35px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  background: var(--dk-surface-strong);
+  color: var(--map-ink);
+  border: 1px solid var(--map-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.page button:hover,
+.page button[aria-pressed='true'] {
+  background: var(--dk-mint);
+}
+.page button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.page .primary {
+  background: var(--map-accent);
+  color: white;
+}
+.page input:not([type='checkbox'], [type='radio']),
+.page select,
+.page textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px;
+  min-height: 34px;
+  border: 1px solid var(--map-border);
+  border-radius: 6px;
+  background: var(--dk-surface-strong);
+  color: var(--map-ink);
+  font: inherit;
+}
+.page textarea {
+  min-height: 57px;
+  resize: vertical;
+}
+.page :is(button, input, textarea, select, summary, a):focus-visible {
+  outline: 2px solid #297b6c;
+  outline-offset: 2px;
+}
+.body {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+  overflow: hidden;
+}
+.viewport,
+.canvas {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+.canvas {
+  background: #c7d7d2;
+}
+.compact {
+  position: relative;
+  min-height: 420px;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.tileError {
+  position: absolute;
+  z-index: 410;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  padding: 7px 10px;
+  max-width: min(400px, 80%);
+  margin: 0;
+  border-radius: 7px;
+  background: #ffedd9;
+  color: #753a0c;
+  font-size: 0.8rem;
+}
+.mapActions {
+  position: absolute;
+  z-index: 420;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  gap: 6px;
+}
+.mapActions button,
+.openPanel {
+  box-shadow: 0 2px 6px #172d3433;
+  background: #fdf9f0;
+}
+.panel,
+.layers {
+  position: absolute;
+  z-index: 420;
+  top: 56px;
+  left: 12px;
+  width: min(365px, calc(100% - 24px));
+  max-height: calc(100% - 94px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--map-border);
+  border-radius: 12px;
+  background: var(--map-paper);
+  box-shadow: 0 9px 24px #172d3430;
+  display: grid;
+  gap: 10px;
+  font-size: 0.85rem;
+  overscroll-behavior: contain;
+}
+.panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.panel header h2,
+.layers h2,
+.context h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.panel p {
+  margin: 3px 0;
+}
+.layers {
+  z-index: 430;
+  left: auto;
+  right: 53px;
+  top: 10px;
+  width: min(250px, calc(100% - 80px));
+}
+.layers label,
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.layers input,
+.check input {
+  accent-color: var(--map-accent);
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.editor {
+  display: grid;
+  gap: 8px;
+}
+.editor label:not(.check),
+.filters label:not(.check) {
+  display: grid;
+  gap: 3px;
+}
+.items,
+.vertices {
+  display: grid;
+  gap: 3px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.vertices {
+  max-height: 160px;
+  overflow: auto;
+}
+.vertices li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+  font:
+    11px ui-monospace,
+    monospace;
+}
+.vertices li span {
+  margin-right: auto;
+}
+.vertices button {
+  min-height: 27px;
+  padding: 3px;
+}
+.items button {
+  width: 100%;
+  justify-content: start;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+.items button[aria-current='true'] {
+  background: var(--dk-mint);
+}
+.items small {
+  font-weight: 500;
+  opacity: 0.8;
+}
+.filters {
+  border-top: 1px solid var(--map-border);
+  padding-top: 7px;
+}
+.filters[open] > *:not(summary) {
+  margin-top: 7px;
+}
+.filters summary {
+  cursor: pointer;
+  font-weight: 650;
+  list-style: none;
+}
+.filters summary svg {
+  vertical-align: middle;
+}
+.context,
+.measure {
+  padding: 8px;
+  background: var(--dk-surface-strong);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.measure svg {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  color: var(--map-accent);
+  background: var(--dk-mint);
+}
+.mono,
+.coordinate {
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.coordinate {
+  position: absolute;
+  z-index: 410;
+  bottom: 8px;
+  left: 13px;
+  border-radius: 5px;
+  padding: 4px 6px;
+  background: #fcf9ef;
+}
+.openPanel {
+  position: absolute;
+  z-index: 420;
+  left: 12px;
+  top: 55px;
+}
+.notice,
+.error {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--dk-mint);
+}
+.error {
+  background: #f9ded8;
+  color: #7a2d21;
+}
+.pin,
+.vertex {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid white;
+  color: white;
+  background: var(--pin, #1c6b5b);
+  box-shadow: 0 2px 5px #172d3460;
+  font-weight: 700;
+}
+.vertex {
+  background: #934b0c;
+  border-width: 2px;
+}
+@media (max-width: 680px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .top .search {
+    order: 6;
+    flex-basis: 100%;
+  }
+  .top button span {
+    display: none;
+  }
+  .top input {
+    font-size: 16px;
+  }
+  .panel {
+    top: auto;
+    bottom: 34px;
+    width: min(365px, calc(100% - 24px));
+    max-height: 52%;
+    padding: 9px;
+  }
+  .panel :is(input:not([type='radio'], [type='checkbox']), textarea, select) {
+    font-size: 16px;
+  }
+  .compact {
+    min-height: 320px;
+  }
+}

@@ -60,3 +60,10 @@ export {
   type ActorRef,
   type ActorKind,
 } from './core/actors/index.js';
+
+export {
+  RadioEngine,
+  type RadioDevice,
+  type RadioReceiverAdapter,
+  type RadioSpectrumFrame,
+} from './modules/radio/radio-engine.js';
